@@ -39,6 +39,7 @@ class CostingSheet(Document):
 
 	def validate(self):
 		self.settings = get_settings()
+		self._fx_cache = None
 		self.set_title()
 		self.set_margin_defaults()
 		self.validate_override_permission()
@@ -87,18 +88,51 @@ class CostingSheet(Document):
 		else:
 			self.override_by = None
 
+	def company_currency(self):
+		if self.company:
+			return frappe.get_cached_value("Company", self.company, "default_currency") or "TZS"
+		return "TZS"
+
 	def fx_table(self):
+		"""Rate per currency: the newer of the Costing Settings row and the latest
+		ERPNext Currency Exchange record (currency -> company currency) dated on or
+		before the costing date. The FX buffer always comes from Costing Settings."""
+		if getattr(self, "_fx_cache", None) is not None:
+			return self._fx_cache
+		to_cur = self.company_currency()
+		on = self.costing_date or nowdate()
 		out = {}
 		for r in self.settings.exchange_rates:
-			out[r.currency] = r
+			out[r.currency] = frappe._dict(
+				currency=r.currency,
+				rate=flt(r.rate),
+				buffer_pct=flt(r.buffer_pct),
+				rate_date=r.rate_date,
+				source=_("Costing Settings"),
+			)
+		wanted = {sh.currency for sh in self.shipments if sh.currency and sh.currency != to_cur}
+		wanted.update(out.keys())
+		for cur in wanted:
+			ce = latest_currency_exchange(cur, to_cur, on)
+			if not ce:
+				continue
+			have = out.get(cur)
+			if have and have.rate_date and getdate(have.rate_date) >= getdate(ce.date):
+				continue
+			out[cur] = frappe._dict(
+				currency=cur,
+				rate=flt(ce.exchange_rate),
+				buffer_pct=flt(have.buffer_pct) if have else 0,
+				rate_date=ce.date,
+				source=_("Currency Exchange {0}").format(ce.name),
+			)
+		self._fx_cache = out
 		return out
 
 	def set_shipment_defaults(self):
 		s = self.settings
 		fx = self.fx_table()
-		company_currency = "TZS"
-		if self.company:
-			company_currency = frappe.get_cached_value("Company", self.company, "default_currency") or "TZS"
+		company_currency = self.company_currency()
 		for sh in self.shipments:
 			if sh.currency == company_currency:
 				sh.fx_rate = 1
@@ -382,9 +416,9 @@ class CostingSheet(Document):
 						level=engine.ERROR,
 						table="settings",
 						idx=None,
-						message=_("{0} exchange rate dated {1} is older than {2} days").format(
-							cur, frappe.format(getdate(r.rate_date), "Date"), max_age
-						),
+						message=_(
+							"{0} exchange rate dated {1} is older than {2} days - enter a newer Currency Exchange or update Costing Settings"
+						).format(cur, frappe.format(getdate(r.rate_date), "Date"), max_age),
 					)
 				)
 		if not self.opportunity:
@@ -568,6 +602,18 @@ class CostingSheet(Document):
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def latest_currency_exchange(from_currency, to_currency, on_date):
+	"""Latest ERPNext Currency Exchange record for this pair dated on or before on_date."""
+	rows = frappe.get_all(
+		"Currency Exchange",
+		filters={"from_currency": from_currency, "to_currency": to_currency, "date": ("<=", on_date)},
+		fields=["name", "date", "exchange_rate"],
+		order_by="date desc, modified desc",
+		limit=1,
+	)
+	return rows[0] if rows and flt(rows[0].exchange_rate) else None
 
 
 def linked_rfqs(opportunity):
