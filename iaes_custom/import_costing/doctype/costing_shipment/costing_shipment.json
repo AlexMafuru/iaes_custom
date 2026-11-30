@@ -22,8 +22,15 @@
   "insurance_pct",
   "clearing_pct",
   "transport_pct",
+  "transport_amount",
   "cb_sh2",
   "psi_amount",
+  "tbs_amount",
+  "port_charges",
+  "dhl_service_fee",
+  "handling_charges",
+  "other_fixed",
+  "charges_set",
   "fixed_charges",
   "sb_result",
   "fob",
@@ -141,8 +148,9 @@
   {
    "fieldname": "use_default_charges",
    "fieldtype": "Check",
-   "label": "Use Costing Settings Charges",
-   "default": "1"
+   "label": "Use Costing Settings Rates",
+   "default": "1",
+   "description": "Insurance, clearing and transport % and pre-shipment inspection follow Costing Settings. The charges in TZS on the right are typed per shipment."
   },
   {
    "fieldname": "insurance_pct",
@@ -160,7 +168,15 @@
    "fieldname": "transport_pct",
    "fieldtype": "Percent",
    "label": "Local Transport % of CIF",
-   "read_only_depends_on": "use_default_charges"
+   "read_only_depends_on": "use_default_charges",
+   "description": "Used when no Local Transport Amount is typed."
+  },
+  {
+   "fieldname": "transport_amount",
+   "fieldtype": "Currency",
+   "label": "Local Transport Amount (TZS)",
+   "options": "TZS",
+   "description": "Typed amount for this shipment. When filled, it replaces the % of CIF."
   },
   {
    "fieldname": "cb_sh2",
@@ -174,11 +190,51 @@
    "read_only_depends_on": "use_default_charges"
   },
   {
+   "fieldname": "tbs_amount",
+   "fieldtype": "Currency",
+   "label": "TBS (TZS)",
+   "options": "TZS",
+   "description": "30,000 service fee; 180,000 when TBS orders physical verification."
+  },
+  {
+   "fieldname": "port_charges",
+   "fieldtype": "Currency",
+   "label": "Port Charges (TZS)",
+   "options": "TZS"
+  },
+  {
+   "fieldname": "dhl_service_fee",
+   "fieldtype": "Currency",
+   "label": "DHL Service Fee (TZS)",
+   "options": "TZS",
+   "description": "Added only when this shipment's freight goes by DHL."
+  },
+  {
+   "fieldname": "handling_charges",
+   "fieldtype": "Currency",
+   "label": "Swissport (air) / Port Handling (sea) (TZS)",
+   "options": "TZS",
+   "description": "Swissport invoice for air; ICD / terminal and shipping line charges for sea."
+  },
+  {
+   "fieldname": "other_fixed",
+   "fieldtype": "Currency",
+   "label": "Storage, Guarantee and Other (TZS)",
+   "options": "TZS"
+  },
+  {
+   "fieldname": "charges_set",
+   "fieldtype": "Check",
+   "label": "Charges Set",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "fixed_charges",
    "fieldtype": "Currency",
-   "label": "Fixed Charges (TBS, port, storage, guarantee)",
+   "label": "Fixed Charges Total (excl. DHL fee)",
    "options": "TZS",
-   "read_only_depends_on": "use_default_charges"
+   "read_only": 1
   },
   {
    "fieldname": "sb_result",
@@ -331,7 +387,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 20:00:00.000000",
+ "modified": "2026-11-30 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Shipment",

@@ -21,10 +21,15 @@ Section A - imported goods, two passes per supplier shipment
                    + pre-shipment inspection x FOB / shipment FOB
                    + freight x line weight / shipment weight
                      (by value when the shipment has no weights)
-        charges  = CIF x (duty % + IDL % + RDL % + clearing % + transport %)
+        charges  = CIF x (duty % + IDL % + RDL % + clearing %)
+                   + local transport (typed amount x FOB / shipment FOB,
+                     else CIF x transport %)
                    + FOB x CPF %
                    + fixed charges x FOB / shipment FOB
         landed   = CIF + charges ; unit landed = landed / qty
+
+    Fixed charges are the shipment's TBS, port, Swissport / terminal and
+    other charges, plus the DHL service fee when the freight goes by DHL.
 
 Selling price per line = unit cost / (1 - margin), rounded UP to the
 nearest 100, times quantity. Labour, site and other costs are rounded per
@@ -272,8 +277,11 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 	ins_pct = flt(ship.get("insurance_pct"))
 	psi = flt(ship.get("psi")) if fob > 0 else 0.0
 	fixed = flt(ship.get("fixed_charges")) if fob > 0 else 0.0
+	dhl_fee = flt(ship.get("dhl_service_fee")) if fob > 0 and method == FREIGHT_DHL else 0.0
+	fixed += dhl_fee
 	clearing = flt(ship.get("clearing_pct"))
 	transport = flt(ship.get("transport_pct"))
+	transport_fixed = flt(ship.get("transport_amount")) if fob > 0 else 0.0
 	rdl, cpf = flt(rates.get("rdl_pct")), flt(rates.get("cpf_pct"))
 
 	tot = dict(duty=0.0, idl=0.0, rdl=0.0, cpf=0.0, clearing=0.0, transport=0.0, landed=0.0, cif=0.0)
@@ -287,7 +295,11 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		cif = ln["_fob"] * (1 + ins_pct) + psi * share + fr
 		duty_amt = cif * ln["_duty"]
 		idl_amt = cif * ln["_idl"]
-		charges = duty_amt + idl_amt + cif * (rdl + clearing + transport) + ln["_fob"] * cpf + fixed * share
+		# a typed transport amount replaces the % of CIF
+		transport_amt = transport_fixed * share if transport_fixed else cif * transport
+		charges = (
+			duty_amt + idl_amt + cif * (rdl + clearing) + transport_amt + ln["_fob"] * cpf + fixed * share
+		)
 		landed = cif + charges
 		ln["_landed"] = landed
 		ln["_unit"] = landed / ln["_qty"] if ln["_qty"] else 0.0
@@ -297,7 +309,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		tot["rdl"] += cif * rdl
 		tot["cpf"] += ln["_fob"] * cpf
 		tot["clearing"] += cif * clearing
-		tot["transport"] += cif * transport
+		tot["transport"] += transport_amt
 		tot["landed"] += landed
 		key = round(ln["_duty"], 4)
 		duty_by_rate[key] = duty_by_rate.get(key, 0.0) + duty_amt
@@ -320,6 +332,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		clearing=tot["clearing"],
 		transport=tot["transport"],
 		fixed=fixed,
+		dhl_service_fee=dhl_fee,
 		landed=tot["landed"],
 		factor=(tot["landed"] / fob) if fob else 0.0,
 		vat_info=vat_info,
