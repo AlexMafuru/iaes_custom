@@ -215,6 +215,7 @@ class CostingSheet(Document):
 					insurance_pct=flt(sh.insurance_pct) / PCT,
 					clearing_pct=flt(sh.clearing_pct) / PCT,
 					transport_pct=flt(sh.transport_pct) / PCT,
+					transport_amount=flt(sh.transport_amount),
 					psi=flt(sh.psi_amount),
 					fixed_charges=flt(sh.fixed_charges),
 					dhl_service_fee=flt(sh.dhl_service_fee),

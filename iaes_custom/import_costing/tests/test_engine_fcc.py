@@ -306,6 +306,32 @@ class TestRules(unittest.TestCase):
 		self.assertEqual(dhl["fixed"], 30000 + 35400)
 		self.assertEqual(dhl["dhl_service_fee"], 35400)
 
+	def test_typed_transport_replaces_percent(self):
+		def landed(amount):
+			data = dict(
+				quotation_type=engine.QT_SUPPLY,
+				sets=1,
+				rates={},
+				shipments=[
+					dict(
+						supplier="S1",
+						fx_rate=1,
+						freight_method=engine.FREIGHT_FIXED,
+						freight_value=100000,
+						transport_pct=0.01,
+						transport_amount=amount,
+					)
+				],
+				offers=[dict(idx=1, supplier="S1", part_no="A1", unit_price=1000000, unit_weight=0)],
+				imported_items=[dict(idx=1, part_no="A1", qty_per_set=1)],
+				margins={"A": (0.4, 0)},
+			)
+			return engine.calculate(data, {})["shipments"]["pass2"]["S1"]
+
+		self.assertAlmostEqual(landed(0)["transport"], 11000, 6)  # 1% of CIF 1,100,000
+		self.assertAlmostEqual(landed(250000)["transport"], 250000, 6)
+		self.assertAlmostEqual(landed(250000)["landed"], 1100000 + 250000, 6)
+
 	def test_margin_below_minimum_blocks(self):
 		data = dict(
 			quotation_type=engine.QT_INSTALL,

@@ -22,6 +22,7 @@
   "insurance_pct",
   "clearing_pct",
   "transport_pct",
+  "transport_amount",
   "cb_sh2",
   "psi_amount",
   "tbs_amount",
@@ -167,7 +168,15 @@
    "fieldname": "transport_pct",
    "fieldtype": "Percent",
    "label": "Local Transport % of CIF",
-   "read_only_depends_on": "use_default_charges"
+   "read_only_depends_on": "use_default_charges",
+   "description": "Used when no Local Transport Amount is typed."
+  },
+  {
+   "fieldname": "transport_amount",
+   "fieldtype": "Currency",
+   "label": "Local Transport Amount (TZS)",
+   "options": "TZS",
+   "description": "Typed amount for this shipment. When filled, it replaces the % of CIF."
   },
   {
    "fieldname": "cb_sh2",
