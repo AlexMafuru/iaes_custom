@@ -7,7 +7,7 @@ bench --site <site> run-tests --module iaes_custom.import_costing.doctype.costin
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import nowdate
+from frappe.utils import flt, nowdate
 
 from iaes_custom.import_costing.tests.test_engine_fcc import load_fcc
 
@@ -70,6 +70,7 @@ def use_excel_rates(fx):
 	s.vat_pct, s.rdl_pct, s.cpf_pct = 18, 2, 1
 	s.clearing_pct, s.transport_pct, s.insurance_pct = 0.2, 0.1, 0
 	s.psi_amount, s.tbs_amount, s.port_amount, s.storage_amount, s.guarantee_amount = 0, 30000, 0, 0, 0
+	s.dhl_service_fee = 0  # not in the Excel model
 	for k in ("imported", "local", "labour", "site", "other"):
 		s.set("margin_" + k, 40)
 		s.set("min_margin_" + k, 0)
@@ -208,6 +209,46 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(awarded["1085176"], "neil")
 		self.assertEqual(awarded["MAS0808030R5"], "Rittal")
 		self.assertGreater(cs.warning_count, 0)  # freight estimates above the 70 kg courier table
+
+	def test_cost_buildup_adds_up(self):
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import (
+			buildup_steps,
+			render_buildup,
+		)
+
+		cs = self.build_fcc()
+		steps = {label: amount for label, amount, _sub, _show in buildup_steps(cs)}
+		self.assertAlmostEqual(steps["FOB (supplier price in TZS)"], sum(sh.fob for sh in cs.shipments), 2)
+		self.assertAlmostEqual(steps["Landed cost"], cs.cost_a, delta=1)
+		self.assertEqual(steps["Selling price (imported goods, excl. VAT)"], cs.sp_a)
+		added = sum(
+			amount for label, amount, sub, _show in buildup_steps(cs) if not sub and label not in ("Margin",)
+		)
+		self.assertAlmostEqual(added, steps["Landed cost"], delta=1)
+		self.assertIn("Landed cost", render_buildup(cs))
+
+	def test_typed_charges_are_kept_and_dhl_fee_only_on_dhl(self):
+		s = frappe.get_single("Costing Settings")
+		s.dhl_service_fee = 35400
+		s.save()
+		try:
+			cs = self.build_fcc()
+			dhl = [sh for sh in cs.shipments if sh.freight_method_used == "DHL Table" and sh.fob]
+			other = [sh for sh in cs.shipments if sh.freight_method_used != "DHL Table" and sh.fob]
+			self.assertTrue(dhl and other)
+			self.assertAlmostEqual(dhl[0].fixed - dhl[0].fixed_charges, 35400, 2)
+			self.assertAlmostEqual(other[0].fixed, other[0].fixed_charges, 2)
+			sh = cs.shipments[0]
+			sh.tbs_amount = 180000
+			sh.handling_charges = 263121
+			cs.save()
+			sh = cs.shipments[0]
+			self.assertEqual(sh.tbs_amount, 180000)
+			self.assertEqual(sh.handling_charges, 263121)
+			self.assertEqual(sh.fixed_charges, 180000 + 263121 + flt(sh.port_charges) + flt(sh.other_fixed))
+		finally:
+			s.dhl_service_fee = 0
+			s.save()
 
 	def test_stale_fx_blocks_submit(self):
 		cs = self.build_fcc()

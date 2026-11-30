@@ -33,6 +33,7 @@ class CostingSheet(Document):
 		# checks_html is an HTML field, which Frappe does not store: send the rendered
 		# list with the form so the Summary tab can show it
 		self.set_onload("checks_html", render_checks(json.loads(self.checks_json or "[]")))
+		self.set_onload("buildup_html", render_buildup(self))
 
 	def before_insert(self):
 		self.set_margin_defaults(force=True)
@@ -144,14 +145,41 @@ class CostingSheet(Document):
 			if not sh.origin and sh.supplier:
 				sh.origin = frappe.get_cached_value("Supplier", sh.supplier, "country")
 			sh.zone = cint(frappe.get_cached_value("Country", sh.origin, "dhl_zone")) if sh.origin else 0
+			if not cint(sh.charges_set):
+				self.set_shipment_charges(sh)
 			if cint(sh.use_default_charges):
 				sh.insurance_pct = flt(s.insurance_pct)
 				sh.clearing_pct = flt(s.clearing_pct)
 				sh.transport_pct = flt(s.transport_pct)
 				sh.psi_amount = flt(s.psi_amount)
-				sh.fixed_charges = (
-					flt(s.tbs_amount) + flt(s.port_amount) + flt(s.storage_amount) + flt(s.guarantee_amount)
-				)
+			sh.fixed_charges = (
+				flt(sh.tbs_amount) + flt(sh.port_charges) + flt(sh.handling_charges) + flt(sh.other_fixed)
+			)
+
+	def set_shipment_charges(self, sh):
+		"""Fill a shipment's TZS charges once, then leave them to the user.
+
+		On a row that follows Costing Settings, empty charges take TBS, port
+		charges, storage + guarantee and the DHL fee from settings, so rows saved
+		before the charges were split keep the total settings gave them (the DHL
+		fee is new and only counts on DHL freight). A row with its own typed
+		lump sum keeps it under Other."""
+		s = self.settings
+		parts = ("tbs_amount", "port_charges", "handling_charges", "other_fixed")
+		if not cint(sh.use_default_charges):
+			if flt(sh.fixed_charges) and not any(flt(sh.get(f)) for f in parts):
+				sh.other_fixed = flt(sh.fixed_charges)
+		else:
+			defaults = dict(
+				tbs_amount=flt(s.tbs_amount),
+				port_charges=flt(s.port_amount),
+				other_fixed=flt(s.storage_amount) + flt(s.guarantee_amount),
+				dhl_service_fee=flt(s.dhl_service_fee),
+			)
+			for f, v in defaults.items():
+				if not flt(sh.get(f)):
+					sh.set(f, v)
+		sh.charges_set = 1
 
 	# ------------------------------------------------------------ engine
 	def engine_settings(self):
@@ -189,6 +217,7 @@ class CostingSheet(Document):
 					transport_pct=flt(sh.transport_pct) / PCT,
 					psi=flt(sh.psi_amount),
 					fixed_charges=flt(sh.fixed_charges),
+					dhl_service_fee=flt(sh.dhl_service_fee),
 				)
 			)
 
@@ -663,6 +692,106 @@ TABLE_LABELS = {
 	"other_items": "E. Other costs",
 	"settings": "Costing Settings",
 }
+
+
+def buildup_steps(doc):
+	"""Imported goods (section A) cost build-up, step by step, summed over the
+	awarded supplier shipments. Read from the stored shipment results, so it
+	also works on submitted sheets. Returns a list of
+	(label, amount, is_subtotal, always_show)."""
+	t = dict.fromkeys(
+		(
+			"fob", "freight", "insurance", "psi", "cif", "duty", "idl", "rdl", "cpf", "tbs", "port",
+			"dhl", "handling", "other", "clearing", "transport", "landed",
+		),
+		0.0,
+	)  # fmt: skip
+	for sh in doc.shipments:
+		if flt(sh.fob) <= 0:
+			continue
+		psi = flt(sh.psi_amount)
+		dhl = flt(sh.dhl_service_fee) if sh.freight_method_used == engine.FREIGHT_DHL else 0.0
+		named = flt(sh.tbs_amount) + flt(sh.port_charges) + flt(sh.handling_charges) + dhl
+		t["fob"] += flt(sh.fob)
+		t["freight"] += flt(sh.freight)
+		t["psi"] += psi
+		t["insurance"] += flt(sh.cif) - flt(sh.fob) - flt(sh.freight) - psi
+		t["cif"] += flt(sh.cif)
+		for f in ("duty", "idl", "rdl", "cpf", "clearing", "transport", "landed"):
+			t[f] += flt(sh.get(f))
+		t["tbs"] += flt(sh.tbs_amount)
+		t["port"] += flt(sh.port_charges)
+		t["dhl"] += dhl
+		t["handling"] += flt(sh.handling_charges)
+		# whatever else is in the fixed charges (storage, guarantee, or an old lump sum)
+		t["other"] += flt(sh.fixed) - named
+	selling = flt(doc.sp_a)
+	return [
+		(_("FOB (supplier price in TZS)"), t["fob"], False, True),
+		(_("Freight"), t["freight"], False, True),
+		(_("Insurance"), t["insurance"], False, False),
+		(_("Pre-shipment inspection"), t["psi"], False, False),
+		(_("CIF (customs value)"), t["cif"], True, True),
+		(_("Import duty"), t["duty"], False, True),
+		(_("IDL"), t["idl"], False, False),
+		(_("RDL"), t["rdl"], False, True),
+		(_("CPF"), t["cpf"], False, True),
+		(_("TBS"), t["tbs"], False, True),
+		(_("Port charges"), t["port"], False, True),
+		(_("DHL service fee"), t["dhl"], False, True),
+		(_("Swissport (air) / port handling (sea)"), t["handling"], False, True),
+		(_("Clearing / agency"), t["clearing"], False, False),
+		(_("Storage, guarantee and other"), t["other"], False, False),
+		(_("Local transport"), t["transport"], False, True),
+		(_("Landed cost"), t["landed"], True, True),
+		(_("Margin"), selling - t["landed"] if selling else 0.0, False, True),
+		(_("Selling price (imported goods, excl. VAT)"), selling, True, True),
+	]
+
+
+def render_buildup(doc):
+	if not any(flt(sh.fob) > 0 for sh in doc.shipments):
+		return '<div class="text-muted">{}</div>'.format(
+			_(
+				"No imported goods costed yet. The build-up shows after the sheet is saved with priced supplier offers."
+			)
+		)
+	steps = buildup_steps(doc)
+	fob = steps[0][1]
+
+	def money(v):
+		return frappe.format_value(v, {"fieldtype": "Currency", "options": "TZS"}, currency="TZS")
+
+	rows, running = [], 0.0
+	for label, amount, subtotal, always in steps:
+		if not subtotal and not always and abs(amount) < 0.005:
+			continue
+		if not subtotal:
+			running += amount
+		value = amount if subtotal else running
+		pct = f"{value / fob * 100:.1f}%" if fob else ""
+		style = ' style="font-weight:600;background:var(--subtle-fg)"' if subtotal else ""
+		rows.append(
+			'<tr{}><td>{}</td><td class="text-right">{}</td><td class="text-right">{}</td>'
+			'<td class="text-right">{}</td></tr>'.format(
+				style,
+				escape_html(("= " if subtotal else "+ ") + label if label != steps[0][0] else label),
+				"" if subtotal else money(amount),
+				money(value),
+				pct,
+			)
+		)
+	head = "<tr><th>{}</th><th class='text-right'>{}</th><th class='text-right'>{}</th><th class='text-right'>{}</th></tr>".format(
+		_("Step"), _("Amount"), _("Running total"), _("% of FOB")
+	)
+	note = ""
+	if any(flt(doc.get("cost_" + s)) for s in "bcde"):
+		note = '<div class="text-muted small">{}</div>'.format(
+			_("Local goods, labour, site and other costs (sections B to E) are added in the totals below.")
+		)
+	return '<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}'.format(
+		head, "".join(rows), note
+	)
 
 
 def render_checks(checks):

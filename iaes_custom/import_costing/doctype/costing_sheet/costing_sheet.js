@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Alex and contributors
 // Costing Sheet form. All calculation happens on the server when the sheet is saved.
 
-const IAES_COSTING_BUILD = "import-costing 2026-11-25.1";
+const IAES_COSTING_BUILD = "import-costing 2026-11-30.1";
 console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
@@ -22,6 +22,9 @@ frappe.ui.form.on("Costing Sheet", {
 		show_section_help(frm);
 		if (frm.doc.__onload && frm.doc.__onload.checks_html !== undefined) {
 			frm.get_field("checks_html").$wrapper.html(frm.doc.__onload.checks_html);
+		}
+		if (frm.doc.__onload && frm.doc.__onload.buildup_html !== undefined) {
+			frm.get_field("buildup_html").$wrapper.html(frm.doc.__onload.buildup_html);
 		}
 		if (frm.doc.docstatus === 0 && !frm.is_new()) {
 			if (frm.doc.quotation_type !== "Installation only") {

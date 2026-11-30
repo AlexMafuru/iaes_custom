@@ -26,6 +26,9 @@ Section A - imported goods, two passes per supplier shipment
                    + fixed charges x FOB / shipment FOB
         landed   = CIF + charges ; unit landed = landed / qty
 
+    Fixed charges are the shipment's TBS, port, Swissport / terminal and
+    other charges, plus the DHL service fee when the freight goes by DHL.
+
 Selling price per line = unit cost / (1 - margin), rounded UP to the
 nearest 100, times quantity. Labour, site and other costs are rounded per
 bucket (section + selling group + per-set flag) so that a labour table
@@ -272,6 +275,8 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 	ins_pct = flt(ship.get("insurance_pct"))
 	psi = flt(ship.get("psi")) if fob > 0 else 0.0
 	fixed = flt(ship.get("fixed_charges")) if fob > 0 else 0.0
+	dhl_fee = flt(ship.get("dhl_service_fee")) if fob > 0 and method == FREIGHT_DHL else 0.0
+	fixed += dhl_fee
 	clearing = flt(ship.get("clearing_pct"))
 	transport = flt(ship.get("transport_pct"))
 	rdl, cpf = flt(rates.get("rdl_pct")), flt(rates.get("cpf_pct"))
@@ -320,6 +325,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		clearing=tot["clearing"],
 		transport=tot["transport"],
 		fixed=fixed,
+		dhl_service_fee=dhl_fee,
 		landed=tot["landed"],
 		factor=(tot["landed"] / fob) if fob else 0.0,
 		vat_info=vat_info,

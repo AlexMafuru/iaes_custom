@@ -277,6 +277,35 @@ class TestRules(unittest.TestCase):
 		r = engine.calculate(data, {})
 		self.assertTrue(r["has_errors"])
 
+	def test_dhl_service_fee_only_on_dhl_freight(self):
+		def landed(method, value):
+			data = dict(
+				quotation_type=engine.QT_SUPPLY,
+				sets=1,
+				rates={},
+				shipments=[
+					dict(
+						supplier="S1",
+						fx_rate=1,
+						freight_method=method,
+						freight_value=value,
+						fixed_charges=30000,
+						dhl_service_fee=35400,
+					)
+				],
+				offers=[dict(idx=1, supplier="S1", part_no="A1", unit_price=1000000, unit_weight=0)],
+				imported_items=[dict(idx=1, part_no="A1", qty_per_set=1)],
+				margins={"A": (0.4, 0)},
+			)
+			return engine.calculate(data, {})["shipments"]["pass2"]["S1"]
+
+		fixed = landed(engine.FREIGHT_FIXED, 50000)
+		self.assertEqual(fixed["fixed"], 30000)
+		self.assertEqual(fixed["landed"], 1000000 + 50000 + 30000)
+		dhl = landed(engine.FREIGHT_DHL, 0)
+		self.assertEqual(dhl["fixed"], 30000 + 35400)
+		self.assertEqual(dhl["dhl_service_fee"], 35400)
+
 	def test_margin_below_minimum_blocks(self):
 		data = dict(
 			quotation_type=engine.QT_INSTALL,

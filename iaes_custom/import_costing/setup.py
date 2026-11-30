@@ -232,6 +232,12 @@ def seed_settings():
 			if not s.get(k):
 				s.set(k, v)
 		changed = True
+	# fields added after the first release: set once, keep later edits
+	added = dict(dhl_service_fee=35400)
+	for k, v in added.items():
+		if not frappe.db.sql("select 1 from `tabSingles` where doctype='Costing Settings' and field=%s", k):
+			s.set(k, v)
+			changed = True
 	if changed:
 		s.flags.ignore_mandatory = True
 		s.save(ignore_permissions=True)

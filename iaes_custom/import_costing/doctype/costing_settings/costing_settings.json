@@ -24,6 +24,7 @@
   "psi_amount",
   "tbs_amount",
   "port_amount",
+  "dhl_service_fee",
   "storage_amount",
   "guarantee_amount",
   "tab_margins",
@@ -161,16 +162,24 @@
   {
    "fieldname": "tbs_amount",
    "fieldtype": "Currency",
-   "label": "TBS Charge (TZS)",
+   "label": "TBS Charge (TZS, default for new shipments)",
    "options": "TZS",
    "default": "30000"
   },
   {
    "fieldname": "port_amount",
    "fieldtype": "Currency",
-   "label": "Port Charges (TZS)",
+   "label": "Port Charges (TZS, default for new shipments)",
    "options": "TZS",
    "default": "0"
+  },
+  {
+   "fieldname": "dhl_service_fee",
+   "fieldtype": "Currency",
+   "label": "DHL Service Fee (TZS)",
+   "options": "TZS",
+   "default": "35400",
+   "description": "Added to a shipment only when its freight goes by DHL."
   },
   {
    "fieldname": "storage_amount",
@@ -376,7 +385,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 20:00:00.000000",
+ "modified": "2026-11-30 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Settings",
