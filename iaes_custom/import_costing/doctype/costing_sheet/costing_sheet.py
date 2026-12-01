@@ -35,6 +35,9 @@ class CostingSheet(Document):
 		# list with the form so the Summary tab can show it
 		self.set_onload("checks_html", render_checks(json.loads(self.checks_json or "[]")))
 		self.set_onload("buildup_html", render_buildup(self))
+		if self.docstatus == 1:
+			qname, state = find_quotation(self)
+			self.set_onload("live_quotation", {"name": qname, "docstatus": state})
 		try:
 			self.set_onload("connections_html", render_connections(self))
 		except Exception:
@@ -66,6 +69,48 @@ class CostingSheet(Document):
 
 	def on_submit(self):
 		self.db_set("status", "Ready")
+		self.refresh_draft_quotation()
+
+	def refresh_draft_quotation(self):
+		"""After an amended sheet is submitted, bring its Draft Quotation up to date.
+		A submitted Quotation is left alone and the user is told how to revise it.
+		Nothing here may stop the sheet from being submitted."""
+		qname, state = find_quotation(self)
+		if not qname or state == 2:
+			if self.quotation:  # carried over from the sheet this one amends
+				self.db_set("quotation", None)
+			return
+		if state == 1:
+			self.db_set("quotation", qname)
+			frappe.msgprint(
+				_(
+					"Quotation {0} is submitted, so it was not changed. To send the new prices: "
+					"open {0}, Cancel, then Amend it, and click Update Quotation on this sheet."
+				).format(qname),
+				title=_("Quotation not updated"),
+				indicator="orange",
+			)
+			return
+		try:
+			frappe.db.savepoint("costing_quotation_refresh")
+			refresh_quotation(self)
+			frappe.msgprint(
+				_("Draft Quotation {0} was updated with the new prices.").format(qname),
+				indicator="green",
+				alert=True,
+			)
+		except Exception as e:
+			frappe.db.rollback(save_point="costing_quotation_refresh")
+			frappe.clear_last_message()
+			self.db_set("quotation", qname)
+			frappe.msgprint(
+				_(
+					"The sheet is submitted, but Draft Quotation {0} could not be updated: {1}. "
+					"Fix that and click Update Quotation."
+				).format(qname, escape_html(str(e))),
+				title=_("Quotation not updated"),
+				indicator="orange",
+			)
 
 	def on_cancel(self):
 		self.db_set("status", "Cancelled")
@@ -1013,38 +1058,80 @@ def render_checks(checks):
 # ---------------------------------------------------------------- Make Quotation
 
 
-@frappe.whitelist()
-def make_quotation(source_name, mode="Grouped"):
-	"""Create a draft customer Quotation from a submitted Costing Sheet.
+LAYOUTS = ("Grouped", "Itemised")
 
-	mode = "Grouped": rows with a Selling Group become one line per group;
-	       "Itemised": every imported/local row is its own line.
-	Labour, site and other costs not in a group always go as one lump-sum
-	line per section (items set in Costing Settings).
-	"""
-	cs = frappe.get_doc("Costing Sheet", source_name)
-	cs.check_permission("read")
+
+def _check_quotable(cs):
 	if cs.docstatus != 1:
 		frappe.throw(_("Submit the Costing Sheet first."))
 	if cint(cs.error_count) and not cint(cs.override_approved):
 		frappe.throw(_("The Costing Sheet has blocking checks."))
-	if cs.quotation and frappe.db.get_value("Quotation", cs.quotation, "docstatus") != 2:
-		frappe.throw(_("Quotation {0} already exists for this costing.").format(cs.quotation))
 
+
+def sheet_chain(cs):
+	"""This sheet and every sheet it was amended from (CST-1, CST-1-1, ...)."""
+	names, name, seen = [], cs.name, set()
+	while name and name not in seen:
+		seen.add(name)
+		names.append(name)
+		name = frappe.db.get_value("Costing Sheet", name, "amended_from") if name != cs.name else cs.amended_from
+	return names
+
+
+def find_quotation(cs):
+	"""The customer Quotation that belongs to this costing, as (name, docstatus),
+	or (None, None).
+
+	Starts from the Quotation linked on the sheet (an amended sheet carries its
+	predecessor's link) or a Quotation pointing at any sheet in the amendment
+	chain, then follows the Quotation's own amendments (QTN-1 -> QTN-1-1), because
+	an amended Quotation does not carry the Costing Sheet link."""
+	start = cs.quotation if cs.quotation and frappe.db.exists("Quotation", cs.quotation) else None
+	if not start and not cs.is_new():
+		found = frappe.get_all(
+			"Quotation",
+			filters={"costing_sheet": ("in", sheet_chain(cs))},
+			order_by="creation desc",
+			pluck="name",
+			limit=1,
+		)
+		start = found[0] if found else None
+	if not start:
+		return None, None
+	name, seen = start, {start}
+	while True:
+		nxt = frappe.get_all(
+			"Quotation", filters={"amended_from": name}, order_by="creation desc", pluck="name", limit=1
+		)
+		if not nxt or nxt[0] in seen:
+			break
+		name = nxt[0]
+		seen.add(name)
+	return name, frappe.db.get_value("Quotation", name, "docstatus")
+
+
+def guess_layout(cs, q):
+	"""Layout of a Quotation made before the sheet remembered it. Grouped and
+	Itemised only differ for goods rows that have a Selling Group: if any of those
+	items appears as its own line, it was Itemised."""
+	grouped_items = {
+		r.item_code for t in ("imported_items", "local_items") for r in cs.get(t) if r.selling_group and r.item_code
+	}
+	if grouped_items & {it.item_code for it in q.items}:
+		return "Itemised"
+	return "Grouped"
+
+
+def fill_quotation_items(cs, q, mode):
+	"""Replace the Quotation's lines with the selling prices on the sheet.
+
+	mode = "Grouped": rows with a Selling Group become one line per group;
+	       "Itemised": every imported/local row is its own line.
+	Labour, site and other costs not in a group always go as one lump-sum
+	line per section (items set in Costing Settings)."""
 	s = get_settings()
-	opp = frappe.get_doc("Opportunity", cs.opportunity)
-	q = frappe.new_doc("Quotation")
-	q.quotation_to = opp.opportunity_from
-	q.party_name = opp.party_name
-	q.opportunity = opp.name
-	q.company = cs.company
-	q.transaction_date = nowdate()
-	q.currency = frappe.get_cached_value("Company", cs.company, "default_currency")
-	q.conversion_rate = 1
-	q.ignore_pricing_rule = 1
-	q.order_type = "Sales"
-	q.costing_sheet = cs.name
-
+	opp_name = cs.opportunity
+	q.set("items", [])
 	grouped = mode != "Itemised"
 	used_groups = set()
 
@@ -1056,7 +1143,7 @@ def make_quotation(source_name, mode="Grouped"):
 			"qty": qty,
 			"rate": rate,
 			"prevdoc_doctype": "Opportunity",
-			"prevdoc_docname": opp.name,
+			"prevdoc_docname": opp_name,
 		}
 		if description:
 			row["description"] = description
@@ -1100,7 +1187,75 @@ def make_quotation(source_name, mode="Grouped"):
 	for table, amount in lump_amount.items():
 		add(lump[table], 1, amount, labels[table])
 
+
+def _link_sheet(cs, qname, mode):
+	cs.db_set({"quotation": qname, "quotation_layout": mode, "status": "Quoted"})
+
+
+@frappe.whitelist()
+def make_quotation(source_name, mode="Grouped"):
+	"""Create a draft customer Quotation from a submitted Costing Sheet."""
+	cs = frappe.get_doc("Costing Sheet", source_name)
+	cs.check_permission("read")
+	_check_quotable(cs)
+	if mode not in LAYOUTS:
+		mode = "Grouped"
+	existing, state = find_quotation(cs)
+	if existing and state != 2:
+		frappe.throw(
+			_("Quotation {0} already exists for this costing. Use Update Quotation instead.").format(existing)
+		)
+
+	opp = frappe.get_doc("Opportunity", cs.opportunity)
+	q = frappe.new_doc("Quotation")
+	q.quotation_to = opp.opportunity_from
+	q.party_name = opp.party_name
+	q.opportunity = opp.name
+	q.company = cs.company
+	q.transaction_date = nowdate()
+	q.currency = frappe.get_cached_value("Company", cs.company, "default_currency")
+	q.conversion_rate = 1
+	q.ignore_pricing_rule = 1
+	q.order_type = "Sales"
+	q.costing_sheet = cs.name
+	fill_quotation_items(cs, q, mode)
 	q.insert()
-	cs.db_set("quotation", q.name)
-	cs.db_set("status", "Quoted")
+	_link_sheet(cs, q.name, mode)
 	return q.name
+
+
+def refresh_quotation(cs, mode=None):
+	"""Rewrite the lines of the costing's Draft Quotation from the sheet. Header,
+	terms and tax template on the Quotation are kept; taxes and totals are
+	recalculated by ERPNext on save. A submitted Quotation is never touched.
+	Returns the Quotation name."""
+	_check_quotable(cs)
+	qname, state = find_quotation(cs)
+	if not qname or state == 2:
+		frappe.throw(_("This costing has no open Quotation. Use Create > Quotation."))
+	if state == 1:
+		frappe.throw(
+			_(
+				"Quotation {0} is submitted and may already be with the customer, so it was not changed. "
+				"To revise it: open {0}, click Cancel, then Amend, save the amended Quotation, "
+				"and come back here to click Update Quotation."
+			).format(qname),
+			title=_("Quotation is submitted"),
+		)
+	q = frappe.get_doc("Quotation", qname)
+	q.check_permission("write")
+	mode = mode if mode in LAYOUTS else (cs.quotation_layout or guess_layout(cs, q))
+	fill_quotation_items(cs, q, mode)
+	q.costing_sheet = cs.name
+	q.ignore_pricing_rule = 1
+	q.save()
+	q.add_comment("Info", _("Lines refreshed from Costing Sheet {0} ({1} layout).").format(cs.name, mode))
+	_link_sheet(cs, q.name, mode)
+	return q.name
+
+
+@frappe.whitelist()
+def update_quotation(source_name, mode=None):
+	cs = frappe.get_doc("Costing Sheet", source_name)
+	cs.check_permission("read")
+	return refresh_quotation(cs, mode)
