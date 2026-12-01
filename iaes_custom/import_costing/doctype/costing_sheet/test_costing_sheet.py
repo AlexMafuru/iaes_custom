@@ -291,6 +291,9 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(q.items[0].rate, 33665900)
 		self.assertEqual(q.costing_sheet, cs.name)
 		self.assertEqual(frappe.db.get_value("Costing Sheet", cs.name, "status"), "Quoted")
+		cs.reload()
+		cs.onload()
+		self.assertIn(f'href="/app/quotation/{qn}"', cs.get_onload().connections_html)
 
 	def test_get_supplier_quotations(self):
 		item = "_Test Costing Part 1085176"
@@ -401,3 +404,18 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(cs.imported_items[0].qty_per_set, 10)
 		self.assertEqual(cs.offers[0].unit_price, 19)
 		self.assertEqual(cs.imported_items[0].awarded_supplier, "Phoenix Contact")
+
+		# Connections tab: Opportunity, RFQ and the SQ reached through it, as links
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import (
+			related_documents,
+			render_connections,
+		)
+
+		found = {doctype: [r["name"] for r in rows] for _label, doctype, rows in related_documents(cs)}
+		self.assertEqual(found["Opportunity"], [opp.name])
+		self.assertEqual(found["Request for Quotation"], [rfq.name])
+		self.assertEqual(found["Supplier Quotation"], [sq.name])
+		self.assertEqual(found["Quotation"], [])
+		html = render_connections(cs)
+		self.assertIn(f'href="/app/request-for-quotation/{rfq.name}"', html)
+		self.assertIn(f'href="/app/supplier-quotation/{sq.name}"', html)

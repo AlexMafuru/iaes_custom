@@ -9,6 +9,7 @@ submit / Make Quotation.
 """
 
 import json
+from urllib.parse import quote
 
 import frappe
 from frappe import _
@@ -34,6 +35,12 @@ class CostingSheet(Document):
 		# list with the form so the Summary tab can show it
 		self.set_onload("checks_html", render_checks(json.loads(self.checks_json or "[]")))
 		self.set_onload("buildup_html", render_buildup(self))
+		try:
+			self.set_onload("connections_html", render_connections(self))
+		except Exception:
+			# never let the Connections tab stop the sheet from opening
+			frappe.log_error(title="Costing Sheet: Connections tab")
+			self.set_onload("connections_html", "")
 
 	def before_insert(self):
 		self.set_margin_defaults(force=True)
@@ -793,6 +800,139 @@ def render_buildup(doc):
 	return '<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}'.format(
 		head, "".join(rows), note
 	)
+
+
+def related_documents(doc):
+	"""The Opportunity, RFQs, Supplier Quotations and Quotations around a sheet, as
+	(section label, doctype, [rows]) with each row a dict of name, detail columns and
+	a note. Read live, so documents made after the sheet show too."""
+	sections = []
+	opp = []
+	if doc.opportunity and frappe.db.exists("Opportunity", doc.opportunity):
+		o = frappe.db.get_value(
+			"Opportunity",
+			doc.opportunity,
+			["name", "party_name", "customer_name", "status", "transaction_date"],
+			as_dict=True,
+		)
+		opp.append(dict(name=o.name, party=o.customer_name or o.party_name, status=o.status, date=o.transaction_date))
+	sections.append((_("Opportunity"), "Opportunity", opp))
+
+	rfq_names = linked_rfqs(doc.opportunity) if doc.opportunity else []
+	used_sqs = [sh.supplier_quotation for sh in doc.shipments if sh.supplier_quotation]
+	rfqs = []
+	if rfq_names:
+		for r in frappe.get_all(
+			"Request for Quotation",
+			filters={"name": ("in", rfq_names)},
+			fields=["name", "status", "transaction_date"],
+			order_by="creation asc",
+		):
+			suppliers = frappe.get_all(
+				"Request for Quotation Supplier", filters={"parent": r.name}, pluck="supplier"
+			)
+			rfqs.append(dict(name=r.name, party=", ".join(suppliers), status=r.status, date=r.transaction_date))
+	sections.append((_("Request for Quotation"), "Request for Quotation", rfqs))
+
+	sq_names = set(used_sqs)
+	if doc.opportunity:
+		sq_names.update(
+			frappe.get_all("Supplier Quotation", filters={"opportunity": doc.opportunity}, pluck="name")
+		)
+	if rfq_names:
+		sq_names.update(
+			frappe.get_all(
+				"Supplier Quotation Item",
+				filters={"request_for_quotation": ("in", rfq_names)},
+				pluck="parent",
+				distinct=True,
+			)
+		)
+	sqs = []
+	if sq_names:
+		for q in frappe.get_all(
+			"Supplier Quotation",
+			filters={"name": ("in", list(sq_names))},
+			fields=["name", "supplier", "status", "transaction_date", "grand_total", "currency"],
+			order_by="creation asc",
+		):
+			sqs.append(
+				dict(
+					name=q.name,
+					party=q.supplier,
+					status=q.status,
+					date=q.transaction_date,
+					amount=(q.grand_total, q.currency),
+					note=_("On this sheet") if q.name in used_sqs else "",
+				)
+			)
+	sections.append((_("Supplier Quotation"), "Supplier Quotation", sqs))
+
+	qtn_names = set()
+	if doc.quotation:
+		qtn_names.add(doc.quotation)
+	if frappe.get_meta("Quotation").has_field("costing_sheet") and not doc.is_new():
+		qtn_names.update(frappe.get_all("Quotation", filters={"costing_sheet": doc.name}, pluck="name"))
+	qtns = []
+	if qtn_names:
+		for q in frappe.get_all(
+			"Quotation",
+			filters={"name": ("in", list(qtn_names))},
+			fields=["name", "customer_name", "party_name", "status", "transaction_date", "grand_total", "currency"],
+			order_by="creation asc",
+		):
+			qtns.append(
+				dict(
+					name=q.name,
+					party=q.customer_name or q.party_name,
+					status=q.status,
+					date=q.transaction_date,
+					amount=(q.grand_total, q.currency),
+				)
+			)
+	sections.append((_("Quotation"), "Quotation", qtns))
+	return sections
+
+
+def render_connections(doc):
+	parts = []
+	for label, doctype, rows in related_documents(doc):
+		slug = frappe.scrub(doctype).replace("_", "-")
+		parts.append('<h5 style="margin-top:1rem">{} <span class="text-muted">({})</span></h5>'.format(
+			escape_html(label), len(rows)
+		))
+		if not rows:
+			parts.append('<div class="text-muted small">{}</div>'.format(_("None found.")))
+			continue
+		body = []
+		for r in rows:
+			amount = ""
+			if r.get("amount"):
+				amount = frappe.format_value(
+					r["amount"][0], {"fieldtype": "Currency"}, currency=r["amount"][1]
+				)
+			body.append(
+				'<tr><td><a href="/app/{0}/{1}">{2}</a></td><td>{3}</td><td>{4}</td>'
+				'<td>{5}</td><td class="text-right">{6}</td><td>{7}</td></tr>'.format(
+					slug,
+					quote(r["name"], safe=""),
+					escape_html(r["name"]),
+					escape_html(r.get("party") or ""),
+					escape_html(r.get("status") or ""),
+					frappe.format_value(r.get("date"), {"fieldtype": "Date"}) if r.get("date") else "",
+					amount,
+					escape_html(r.get("note") or ""),
+				)
+			)
+		head = "<tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th class='text-right'>{}</th><th></th></tr>".format(
+			_("Document"), _("Customer / Supplier"), _("Status"), _("Date"), _("Amount")
+		)
+		parts.append(
+			'<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>'.format(
+				head, "".join(body)
+			)
+		)
+	return "".join(parts)
 
 
 def render_checks(checks):

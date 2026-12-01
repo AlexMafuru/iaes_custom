@@ -86,7 +86,9 @@
   "sb_override",
   "override_approved",
   "override_reason",
-  "override_by"
+  "override_by",
+  "tab_connections",
+  "connections_html"
  ],
  "fields": [
   {
@@ -597,11 +599,21 @@
    "options": "User",
    "allow_on_submit": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "tab_connections",
+   "fieldtype": "Tab Break",
+   "label": "Connections"
+  },
+  {
+   "fieldname": "connections_html",
+   "fieldtype": "HTML",
+   "label": "Related Documents"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 22:00:00.000000",
+ "modified": "2026-12-01 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",
