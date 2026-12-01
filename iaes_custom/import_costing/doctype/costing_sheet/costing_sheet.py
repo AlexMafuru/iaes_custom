@@ -521,10 +521,19 @@ class CostingSheet(Document):
 			order_by="creation asc",
 		)
 		added = 0
+		skipped = []  # (supplier quotation, part / item) of lines without a price
 		for sq in sqs:
 			if sq.name in existing:
 				continue
 			sq_doc = frappe.get_doc("Supplier Quotation", sq.name)
+			priced = []
+			for it in sq_doc.items:
+				if flt(it.rate) > 0:
+					priced.append(it)
+				else:
+					skipped.append((sq.name, it.manufacturer_part_no or it.item_code))
+			if not priced:
+				continue
 			if not any(sh.supplier == sq.supplier for sh in self.shipments):
 				self.append(
 					"shipments",
@@ -538,7 +547,7 @@ class CostingSheet(Document):
 						"default_duty_pct": 10,
 					},
 				)
-			for it in sq_doc.items:
+			for it in priced:
 				self.append(
 					"offers",
 					{
@@ -555,6 +564,19 @@ class CostingSheet(Document):
 					},
 				)
 			added += 1
+		if skipped:
+			frappe.msgprint(
+				_("These supplier lines have no price and were not added as offers:")
+				+ "<ul>{}</ul>".format(
+					"".join(
+						"<li>{}: {}</li>".format(escape_html(q), escape_html(part or ""))
+						for q, part in skipped
+					)
+				)
+				+ _("Ask the supplier for a price, enter it on the Supplier Quotation and click Get again."),
+				title=_("Lines without a price"),
+				indicator="orange",
+			)
 		self.save()
 		return added
 
@@ -797,8 +819,20 @@ def render_buildup(doc):
 		note = '<div class="text-muted small">{}</div>'.format(
 			_("Local goods, labour, site and other costs (sections B to E) are added in the totals below.")
 		)
-	return '<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}'.format(
-		head, "".join(rows), note
+	hint = '<div class="text-muted small">{}</div>'.format(
+		_(
+			"These figures are calculated and cannot be typed here. To change them: supplier price on the"
+			" Offers grid; discount, freight, TBS, port charges, DHL fee, Swissport / port handling, local"
+			" transport and storage on the Shipments grid (open a shipment row and untick"
+			' "Use Costing Settings Rates" to change insurance, inspection, clearing and transport %);'
+			" duty on the HS code or Duty % Override on the offer; RDL and CPF in Costing Settings;"
+			" margin on the Details tab. Then click Recalculate."
+		)
+	)
+	return (
+		'<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}{}'.format(
+			head, "".join(rows), note, hint
+		)
 	)
 
 
@@ -815,7 +849,9 @@ def related_documents(doc):
 			["name", "party_name", "customer_name", "status", "transaction_date"],
 			as_dict=True,
 		)
-		opp.append(dict(name=o.name, party=o.customer_name or o.party_name, status=o.status, date=o.transaction_date))
+		opp.append(
+			dict(name=o.name, party=o.customer_name or o.party_name, status=o.status, date=o.transaction_date)
+		)
 	sections.append((_("Opportunity"), "Opportunity", opp))
 
 	rfq_names = linked_rfqs(doc.opportunity) if doc.opportunity else []
@@ -831,7 +867,9 @@ def related_documents(doc):
 			suppliers = frappe.get_all(
 				"Request for Quotation Supplier", filters={"parent": r.name}, pluck="supplier"
 			)
-			rfqs.append(dict(name=r.name, party=", ".join(suppliers), status=r.status, date=r.transaction_date))
+			rfqs.append(
+				dict(name=r.name, party=", ".join(suppliers), status=r.status, date=r.transaction_date)
+			)
 	sections.append((_("Request for Quotation"), "Request for Quotation", rfqs))
 
 	sq_names = set(used_sqs)
@@ -878,7 +916,15 @@ def related_documents(doc):
 		for q in frappe.get_all(
 			"Quotation",
 			filters={"name": ("in", list(qtn_names))},
-			fields=["name", "customer_name", "party_name", "status", "transaction_date", "grand_total", "currency"],
+			fields=[
+				"name",
+				"customer_name",
+				"party_name",
+				"status",
+				"transaction_date",
+				"grand_total",
+				"currency",
+			],
 			order_by="creation asc",
 		):
 			qtns.append(
@@ -898,9 +944,11 @@ def render_connections(doc):
 	parts = []
 	for label, doctype, rows in related_documents(doc):
 		slug = frappe.scrub(doctype).replace("_", "-")
-		parts.append('<h5 style="margin-top:1rem">{} <span class="text-muted">({})</span></h5>'.format(
-			escape_html(label), len(rows)
-		))
+		parts.append(
+			'<h5 style="margin-top:1rem">{} <span class="text-muted">({})</span></h5>'.format(
+				escape_html(label), len(rows)
+			)
+		)
 		if not rows:
 			parts.append('<div class="text-muted small">{}</div>'.format(_("None found.")))
 			continue

@@ -155,11 +155,35 @@ def after_migrate():
 
 def setup():
 	create_custom_fields(CUSTOM_FIELDS, update=True)
+	unlock_opportunity_links()
 	seed_country_zones()
 	seed_settings()
 	seed_labour_rates()
 	seed_templates()
 	frappe.db.commit()
+
+
+# Standard ERPNext only fills the Opportunity on an RFQ or Supplier Quotation
+# made from the Opportunity, and locks it. The Costing Sheet finds RFQs and
+# Supplier Quotations through this link, so let users set or fix it, also on
+# documents already submitted.
+OPPORTUNITY_LINK_DOCTYPES = ("Request for Quotation", "Supplier Quotation")
+
+
+def unlock_opportunity_links():
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	for dt in OPPORTUNITY_LINK_DOCTYPES:
+		for prop, value in (("read_only", 0), ("allow_on_submit", 1), ("hidden", 0)):
+			make_property_setter(dt, "opportunity", prop, value, "Check", validate_fields_for_doctype=False)
+		make_property_setter(
+			dt,
+			"opportunity",
+			"description",
+			"Link to the Opportunity so the Costing Sheet can find this document.",
+			"Small Text",
+			validate_fields_for_doctype=False,
+		)
 
 
 def load_dhl():
