@@ -323,6 +323,7 @@ class TestCostingSheet(FrappeTestCase):
 			)
 		)
 		sq.append("items", dict(item_code=item, qty=10, rate=93, uom="Nos", conversion_factor=1))
+		sq.append("items", dict(item_code=item, qty=10, rate=0, uom="Nos", conversion_factor=1))
 		sq.insert()
 		cs = frappe.new_doc("Costing Sheet")
 		cs.update(
@@ -339,6 +340,7 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(cs.get_supplier_quotations(), 1)
 		cs.reload()
 		self.assertEqual(len(cs.shipments), 1)
+		self.assertEqual(len(cs.offers), 1)  # the line without a price is left out
 		self.assertEqual(cs.offers[0].unit_price, 93)
 		self.assertAlmostEqual(cs.offers[0].unit_weight, 0.259)
 		self.assertEqual(cs.imported_items[0].awarded_supplier, "neil")
