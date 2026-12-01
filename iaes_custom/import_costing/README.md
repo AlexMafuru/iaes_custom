@@ -47,6 +47,11 @@ Selling price = cost / (1 − margin), rounded **up** to the nearest 100: per li
 Summary); for C, D and E once per bucket (section + selling group + per-set), so a labour table sold as one
 lump gives the Excel figure (e.g. panel assembly 2,110,000 → 3,516,700 per box).
 
+Margin used: the row's own *Margin %* (imported and local goods), else the *Margin %* on its Selling Group
+row (applies to every row in the group, labour and site buckets included), else the section margin on the
+Details tab. *Set for Selected Rows* under the Imported and Local grids sets or clears the margin on the ticked
+rows (all rows when none are ticked).
+
 **Selling groups** sell many rows as one Quotation line (FCC: about 30 components + assembly = one box).
 
 ## Freight
@@ -54,6 +59,11 @@ lump gives the Excel figure (e.g. panel assembly 2,110,000 → 3,516,700 per box
 Per shipment: *DHL Table*, *Per kg*, *Fixed*, or blank = default (DHL up to *Use DHL up to (kg)*, then the default
 method with the origin's default per-kg rate). A price basis of CFR / CIF / CPT / CIP / DAP / DPU / DDP means the
 supplier price already includes freight. Freight is never silently zero: no figure is a blocking check.
+
+*Freight Method for All Suppliers* (Imported Goods tab) fills in for every shipment row left blank. A requested
+item can have its own *Freight Method* (row detail, or *Set for Selected Rows*): all its supplier's DHL lines
+travel as one DHL parcel, per kg lines pay their weight × rate (blank rate = the shipment's or origin's), a
+Fixed item carries its typed amount, and *Included in price* adds none. Order: item, supplier row, sheet, automatic.
 
 The DHL table holds the **DHL Express Worldwide Import** rate card of 22 Oct 2026 (non-documents) including the
 official per-kg adders above 70 kg, the 5% account discount and a fuel surcharge % (enter the current one).

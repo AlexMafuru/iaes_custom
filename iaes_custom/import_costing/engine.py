@@ -242,6 +242,77 @@ def freight_amount(method: str, value: float, weight: float, fob: float, zone, t
 	return 0.0, False
 
 
+FREIGHT_MIXED = "Mixed"
+
+
+def _line_freights(ship: dict, lines: list[dict], settings: dict) -> dict:
+	"""Freight for one supplier shipment, shared out to its lines (``ln["_freight"]``).
+
+	Lines whose requested item has no freight method of its own follow the
+	shipment row (or the sheet-wide method, else the automatic DHL / per kg
+	rule on their combined weight). A requested item can set its own method:
+	all DHL lines of a supplier travel as one DHL parcel, per kg lines pay
+	their own weight x rate, an item with a fixed amount carries that amount,
+	and "Included in price" adds no freight. Within each group freight is
+	shared by weight, or by value when the group has no weights. With no item
+	methods this is exactly one group, as before."""
+	table = settings.get("dhl_table") or {}
+	default_lines = [ln for ln in lines if not ln.get("_fm")]
+	m0, v0 = resolve_freight_method(ship, sum(ln["_weight"] for ln in default_lines), settings)
+	kg_rate = v0 if (m0 == FREIGHT_PER_KG and v0) else flt(ship.get("default_rate_per_kg"))
+
+	groups: dict = {}
+	for ln in lines:
+		fm = ln.get("_fm") or ""
+		if not fm:
+			method, value = m0, v0
+		else:
+			method, value = fm, flt(ln.get("_fv"))
+			if method == FREIGHT_PER_KG and value == 0:
+				value = kg_rate
+		if method == FREIGHT_FIXED:
+			key = ("fixed-item", id(ln)) if fm else ("fixed",)
+		elif method == FREIGHT_PER_KG:
+			key = ("kg", round(value, 6))
+		else:
+			key = (method,)
+		g = groups.setdefault(key, dict(method=method, value=value, lines=[]))
+		g["lines"].append(ln)
+		ln["_method"] = method
+
+	total, estimate, dhl_weight, out = 0.0, False, 0.0, []
+	for g in groups.values():
+		gw = sum(ln["_weight"] for ln in g["lines"])
+		gf = sum(ln["_fob"] for ln in g["lines"])
+		amount, est = freight_amount(g["method"], g["value"], gw, gf, ship.get("zone"), table)
+		estimate = estimate or est
+		if g["method"] == FREIGHT_DHL:
+			dhl_weight = gw
+		for ln in g["lines"]:
+			if gw > 0:
+				ln["_freight"] = amount * ln["_weight"] / gw
+			else:
+				ln["_freight"] = amount * ln["_fob"] / gf if gf else 0.0
+		total += amount
+		out.append(dict(method=g["method"], freight=amount, weight=gw, fob=gf))
+
+	methods = {g["method"] for g in out}
+	if not methods:
+		label = m0
+	elif len(methods) == 1:
+		label = methods.pop()
+	else:
+		label = FREIGHT_MIXED
+	return dict(
+		method=label,
+		freight=total,
+		estimate=estimate,
+		groups=out,
+		dhl_weight=dhl_weight,
+		uses_dhl=any(g["method"] == FREIGHT_DHL and g["fob"] > 0 for g in out),
+	)
+
+
 # ---------------------------------------------------------------- section A
 
 
@@ -270,14 +341,12 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 	fob = sum(ln["_fob"] for ln in lines)
 	weight = sum(ln["_weight"] for ln in lines)
 
-	method, value = resolve_freight_method(ship, weight, settings)
-	freight, estimate = freight_amount(
-		method, value, weight, fob, ship.get("zone"), settings.get("dhl_table") or {}
-	)
+	fr = _line_freights(ship, lines, settings)
+	method, freight, estimate = fr["method"], fr["freight"], fr["estimate"]
 	ins_pct = flt(ship.get("insurance_pct"))
 	psi = flt(ship.get("psi")) if fob > 0 else 0.0
 	fixed = flt(ship.get("fixed_charges")) if fob > 0 else 0.0
-	dhl_fee = flt(ship.get("dhl_service_fee")) if fob > 0 and method == FREIGHT_DHL else 0.0
+	dhl_fee = flt(ship.get("dhl_service_fee")) if fob > 0 and fr["uses_dhl"] else 0.0
 	fixed += dhl_fee
 	clearing = flt(ship.get("clearing_pct"))
 	transport = flt(ship.get("transport_pct"))
@@ -288,11 +357,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 	duty_by_rate: dict[float, float] = {}
 	for ln in lines:
 		share = ln["_fob"] / fob if fob else 0.0
-		if weight > 0:
-			fr = freight * ln["_weight"] / weight
-		else:
-			fr = freight * share
-		cif = ln["_fob"] * (1 + ins_pct) + psi * share + fr
+		cif = ln["_fob"] * (1 + ins_pct) + psi * share + ln["_freight"]
 		duty_amt = cif * ln["_duty"]
 		idl_amt = cif * ln["_idl"]
 		# a typed transport amount replaces the % of CIF
@@ -322,6 +387,8 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		freight_method=method,
 		freight=freight,
 		freight_estimate=estimate,
+		freight_groups=fr["groups"],
+		dhl_weight=fr["dhl_weight"],
 		insurance=insurance,
 		psi=psi,
 		cif=tot["cif"],
@@ -375,6 +442,8 @@ def calculate_imported(data: dict, settings: dict, checks: list) -> dict:
 			continue
 		off["_item"] = it
 		off["_qty"] = it["_qty"]
+		off["_fm"] = it.get("freight_method") or ""
+		off["_fv"] = flt(it.get("freight_value"))
 		off["_duty"], off["_idl"] = _duty_for_offer(off, ship, hs_register)
 
 	priced = [o for o in offers if o["_item"] is not None and o["_qty"] > 0]
@@ -475,15 +544,19 @@ def _shipment_checks(sup, ship, p2, lines, settings, checks):
 		checks.append(
 			_chk(ERROR, "shipments", ship, "{}: no exchange rate for {}".format(sup, ship.get("currency")))
 		)
-	method = p2["freight_method"]
-	if method in (FREIGHT_DHL, FREIGHT_PER_KG):
-		missing = [o for o in lines if flt(o.get("unit_weight")) <= 0]
-		for o in missing:
+	for o in lines:
+		if o.get("_method") in (FREIGHT_DHL, FREIGHT_PER_KG) and flt(o.get("unit_weight")) <= 0:
 			checks.append(_chk(WARNING, "offers", o, "No weight - freight shared by value"))
-	if method != FREIGHT_INCLUDED and p2["freight"] <= 0:
-		checks.append(
-			_chk(ERROR, "shipments", ship, f"{sup}: no freight figure ({method}) - enter a rate or amount")
-		)
+	for g in p2.get("freight_groups") or []:
+		if g["method"] != FREIGHT_INCLUDED and g["fob"] > 0 and g["freight"] <= 0:
+			checks.append(
+				_chk(
+					ERROR,
+					"shipments",
+					ship,
+					"{}: no freight figure ({}) - enter a rate or amount".format(sup, g["method"]),
+				)
+			)
 	if p2["freight_estimate"]:
 		level = ERROR if settings.get("block_freight_estimate") else WARNING
 		checks.append(
@@ -492,7 +565,7 @@ def _shipment_checks(sup, ship, p2, lines, settings, checks):
 				"shipments",
 				ship,
 				"{}: freight ESTIMATE - {:.1f} kg is above the {:.0f} kg courier table; use Per kg or Fixed".format(
-					sup, p2["weight"], dhl_max_weight(settings.get("dhl_table") or {})
+					sup, p2["dhl_weight"] or p2["weight"], dhl_max_weight(settings.get("dhl_table") or {})
 				),
 			)
 		)
@@ -505,11 +578,24 @@ def _chk(level, table, row, message):
 # ---------------------------------------------------------------- selling
 
 
-def _line_selling(section, rows, margin_default, margin_min, sets, checks, table):
-	"""Sections A and B: per-line rounding, like the Excel Summary sheet."""
+def _group_margin(group_margins, group):
+	"""Margin typed on a Selling Group row, or None when the group has none."""
+	if not group or not group_margins:
+		return None
+	m = group_margins.get(group)
+	return flt(m) if m not in (None, "") else None
+
+
+def _line_selling(section, rows, margin_default, margin_min, sets, checks, table, group_margins=None):
+	"""Sections A and B: per-line rounding, like the Excel Summary sheet.
+
+	Margin used: the row's own margin, else its selling group's margin, else
+	the section margin."""
 	for r in rows:
 		m = r.get("margin_override")
-		m = flt(m) if m not in (None, "") else margin_default
+		if m in (None, ""):
+			m = _group_margin(group_margins, r.get("selling_group"))
+		m = flt(m) if m is not None else margin_default
 		r["margin_used"] = m
 		unit_cost = flt(r.get("unit_cost"))
 		r["unit_sp"] = selling_price(unit_cost, m)
@@ -526,16 +612,28 @@ def _line_selling(section, rows, margin_default, margin_min, sets, checks, table
 			)
 
 
-def _bucket_selling(rows, margin, margin_min, sets, checks, table):
+def _bucket_selling(rows, section_margin, margin_min, sets, checks, table, group_margins=None):
 	"""Sections C, D, E: costs summed per (selling group, per-set) bucket and
-	rounded once, so a labour table sold as one lump sum matches Excel."""
+	rounded once, so a labour table sold as one lump sum matches Excel.
+	A bucket inside a selling group with its own margin uses that margin."""
 	buckets: dict[tuple, list] = {}
 	for r in rows:
 		buckets.setdefault((r.get("selling_group") or "", bool(r.get("per_set"))), []).append(r)
 	out = []
 	for (group, per_set), members in buckets.items():
 		cost = sum(flt(r.get("amount")) for r in members)
+		gm = _group_margin(group_margins, group)
+		margin = gm if gm is not None else section_margin
 		sp = selling_price(cost, margin)
+		if gm is not None and cost > 0 and gm + EPS < margin_min:
+			checks.append(
+				_chk(
+					ERROR,
+					table,
+					{},
+					f"Group {group}: margin {gm * 100:.1f}% below minimum {margin_min * 100:.1f}%",
+				)
+			)
 		mult = sets if per_set else 1.0
 		# informative per-line SP (unrounded share of the bucket)
 		for r in members:
@@ -543,9 +641,17 @@ def _bucket_selling(rows, margin, margin_min, sets, checks, table):
 			r["total_cost"] = flt(r.get("amount")) * mult
 			r["total_sp"] = r["sp_amount"] * mult
 		out.append(
-			dict(group=group, per_set=per_set, cost=cost, sp=sp, total_cost=cost * mult, total_sp=sp * mult)
+			dict(
+				group=group,
+				per_set=per_set,
+				margin=margin,
+				cost=cost,
+				sp=sp,
+				total_cost=cost * mult,
+				total_sp=sp * mult,
+			)
 		)
-	if margin + EPS < margin_min and rows:
+	if section_margin + EPS < margin_min and rows:
 		checks.append(
 			_chk(
 				ERROR, table, {}, f"Section margin {margin * 100:.1f}% below minimum {margin_min * 100:.1f}%"
@@ -559,13 +665,15 @@ def calculate(data: dict, settings: dict) -> dict:
 
 	data keys: quotation_type, sets, rates, hs_register, shipments, offers,
 	imported_items, local_items, labour_items, site_items, other_items,
-	margins {A: (target, min), ...}, contingency_pct
+	margins {A: (target, min), ...}, group_margins {group: margin},
+	contingency_pct. Requested items may carry freight_method / freight_value.
 	settings keys: dhl_table, dhl_switch_weight, block_freight_estimate
 	"""
 	checks: list[dict] = []
 	sets = flt(data.get("sets")) or 1.0
 	enabled = SECTIONS_BY_TYPE.get(data.get("quotation_type"), set(SECTIONS))
 	margins = data.get("margins") or {}
+	group_margins = data.get("group_margins") or {}
 
 	def mg(sec):
 		t, mn = margins.get(sec, (0.0, 0.0))
@@ -577,7 +685,9 @@ def calculate(data: dict, settings: dict) -> dict:
 	if "A" in enabled:
 		imp = calculate_imported(data, settings, checks)
 		result["shipments"] = imp
-		_line_selling("A", data.get("imported_items") or [], *mg("A"), sets, checks, "imported_items")
+		_line_selling(
+			"A", data.get("imported_items") or [], *mg("A"), sets, checks, "imported_items", group_margins
+		)
 	else:
 		result["shipments"] = dict(pass1={}, pass2={})
 
@@ -586,7 +696,9 @@ def calculate(data: dict, settings: dict) -> dict:
 		for r in data.get("local_items") or []:
 			if flt(r.get("unit_cost")) <= 0 and (r.get("description") or r.get("item_code")):
 				checks.append(_chk(ERROR, "local_items", r, "No price"))
-		_line_selling("B", data.get("local_items") or [], *mg("B"), sets, checks, "local_items")
+		_line_selling(
+			"B", data.get("local_items") or [], *mg("B"), sets, checks, "local_items", group_margins
+		)
 
 	# C, D, E
 	for r in data.get("labour_items") or []:
@@ -616,7 +728,7 @@ def calculate(data: dict, settings: dict) -> dict:
 		if sec not in enabled:
 			continue
 		rows = site_rows if sec == "D" else (data.get(key) or [])
-		buckets[sec] = _bucket_selling(rows, *mg(sec), sets, checks, table)
+		buckets[sec] = _bucket_selling(rows, *mg(sec), sets, checks, table, group_margins)
 	result["buckets"] = buckets
 	result["contingency"] = contingency_row["amount"] if contingency_row else 0.0
 
