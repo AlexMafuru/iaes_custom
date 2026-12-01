@@ -28,7 +28,11 @@
   "sp_per_set",
   "total_cost",
   "total_sp",
-  "check_status"
+  "check_status",
+  "sb_freight",
+  "freight_method",
+  "cb_freight",
+  "freight_value"
  ],
  "fields": [
   {
@@ -133,8 +137,10 @@
   {
    "fieldname": "margin_override",
    "fieldtype": "Percent",
-   "label": "Margin Override %",
-   "description": "0 = use the section margin."
+   "label": "Margin %",
+   "description": "Blank or 0 = the selling group's margin, else the section margin on the Details tab.",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "margin_used",
@@ -148,7 +154,7 @@
    "label": "Unit SP",
    "options": "TZS",
    "in_list_view": 1,
-   "columns": 2,
+   "columns": 1,
    "read_only": 1
   },
   {
@@ -190,11 +196,35 @@
    "in_list_view": 1,
    "columns": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "sb_freight",
+   "fieldtype": "Section Break",
+   "label": "Freight for this item",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "freight_method",
+   "fieldtype": "Select",
+   "label": "Freight Method (this item)",
+   "options": "\nDHL Table\nPer kg\nFixed\nIncluded in price",
+   "description": "Blank = as the supplier's shipment row. Set it only when this item travels differently, e.g. a heavy panel by sea while the rest comes by DHL."
+  },
+  {
+   "fieldname": "cb_freight",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "freight_value",
+   "fieldtype": "Currency",
+   "label": "Freight Rate per kg / Fixed Amount (TZS)",
+   "options": "TZS",
+   "description": "Per kg: blank = the supplier row's rate or the origin rate. Fixed: the freight for this item's whole quantity."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 20:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Imported Item",

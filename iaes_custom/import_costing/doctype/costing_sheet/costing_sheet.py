@@ -212,7 +212,8 @@ class CostingSheet(Document):
 					currency=sh.currency,
 					fx_rate=flt(sh.fx_rate),
 					zone=cint(sh.zone),
-					freight_method=sh.freight_method or "",
+					# supplier row first, then the sheet-wide method, else automatic
+					freight_method=sh.freight_method or self.freight_method_all or "",
 					freight_value=flt(sh.freight_value),
 					default_rate_per_kg=origin_rates.get(sh.origin, 0.0),
 					auto_method=auto_method,
@@ -273,6 +274,8 @@ class CostingSheet(Document):
 				override_reason=r.override_reason,
 				margin_override=margin_override(r.margin_override),
 				selling_group=r.selling_group,
+				freight_method=r.freight_method or "",
+				freight_value=flt(r.freight_value),
 			)
 			for r in self.imported_items
 		]
@@ -333,6 +336,11 @@ class CostingSheet(Document):
 			site_items=site,
 			other_items=other,
 			margins=margins,
+			group_margins={
+				g.group_name: flt(g.margin) / PCT
+				for g in self.selling_groups
+				if g.group_name and flt(g.margin)
+			},
 			contingency_pct=flt(self.contingency_pct) / PCT,
 		)
 

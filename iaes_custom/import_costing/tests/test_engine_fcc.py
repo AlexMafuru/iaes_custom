@@ -348,6 +348,80 @@ class TestRules(unittest.TestCase):
 		self.assertEqual(r["sections"]["C"]["cost"], 600000)
 		self.assertEqual(r["sections"]["C"]["sp"], 1000000)
 
+	def test_group_margin_between_item_and_section(self):
+		data = dict(
+			quotation_type=engine.QT_SUPPLY_INSTALL,
+			sets=1,
+			rates={},
+			local_items=[
+				dict(idx=1, description="Panel", qty_per_set=1, unit_cost=1000, selling_group="BOX"),
+				dict(
+					idx=2,
+					description="Fuse",
+					qty_per_set=1,
+					unit_cost=1000,
+					selling_group="BOX",
+					margin_override=0.5,
+				),
+				dict(idx=3, description="Cable", qty_per_set=1, unit_cost=1000),
+			],
+			labour_items=[
+				dict(idx=1, people=1, days=1, day_rate=60000, per_set=0, selling_group="BOX"),
+				dict(idx=2, people=1, days=1, day_rate=60000, per_set=0),
+			],
+			margins={"B": (0.4, 0), "C": (0.4, 0)},
+			group_margins={"BOX": 0.2},
+		)
+		engine.calculate(data, {})
+		margins = [r["margin_used"] for r in data["local_items"]]
+		self.assertEqual(margins, [0.2, 0.5, 0.4])  # group, own, section
+		self.assertEqual(data["local_items"][0]["unit_sp"], 1300)  # 1000 / 0.8 = 1250 -> 1300
+		labour = {r["idx"]: r["sp_amount"] for r in data["labour_items"]}
+		self.assertEqual(labour[1], 75000)  # 60000 / 0.8
+		self.assertEqual(labour[2], 100000)  # 60000 / 0.6
+
+	def test_item_freight_method_overrides_shipment(self):
+		def run(item_methods):
+			items = [dict(idx=i + 1, part_no=f"P{i}", qty_per_set=1, **m) for i, m in enumerate(item_methods)]
+			data = dict(
+				quotation_type=engine.QT_SUPPLY,
+				sets=1,
+				rates={},
+				shipments=[
+					dict(supplier="S1", fx_rate=1, freight_method=engine.FREIGHT_PER_KG, freight_value=1000)
+				],
+				offers=[
+					dict(idx=i + 1, supplier="S1", part_no=f"P{i}", unit_price=100000, unit_weight=10)
+					for i in range(len(items))
+				],
+				imported_items=items,
+				margins={"A": (0.3, 0)},
+			)
+			r = engine.calculate(data, {})
+			return r, r["shipments"]["pass2"]["S1"]
+
+		# no item methods: unchanged, 20 kg x 1000
+		r, p = run([{}, {}])
+		self.assertEqual(p["freight"], 20000)
+		self.assertEqual(p["freight_method"], engine.FREIGHT_PER_KG)
+		# one item with a fixed amount, one item at its own per kg rate, one as the shipment
+		r, p = run(
+			[
+				dict(freight_method=engine.FREIGHT_FIXED, freight_value=50000),
+				dict(freight_method=engine.FREIGHT_PER_KG, freight_value=3000),
+				{},
+			]
+		)
+		self.assertEqual(p["freight"], 50000 + 30000 + 10000)
+		self.assertEqual(p["freight_method"], engine.FREIGHT_MIXED)
+		self.assertFalse(r["has_errors"])
+		# item says freight is in the price
+		r, p = run([dict(freight_method=engine.FREIGHT_INCLUDED), {}])
+		self.assertEqual(p["freight"], 10000)
+		# item Fixed with no amount is caught
+		r, p = run([dict(freight_method=engine.FREIGHT_FIXED), {}])
+		self.assertTrue(any("no freight figure" in c["message"] for c in r["checks"]))
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Alex and contributors
 // Costing Sheet form. All calculation happens on the server when the sheet is saved.
 
-const IAES_COSTING_BUILD = "import-costing 2026-12-01.1";
+const IAES_COSTING_BUILD = "import-costing 2026-12-01.2";
 console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
@@ -46,6 +46,10 @@ frappe.ui.form.on("Costing Sheet", {
 				frm.save();
 			});
 		}
+		if (frm.doc.docstatus === 0) {
+			add_bulk_button(frm, "imported_items", true);
+			add_bulk_button(frm, "local_items", false);
+		}
 		if (frm.doc.docstatus === 1 && !frm.doc.quotation) {
 			frm.add_custom_button(__("Quotation"), () => make_quotation(frm), __("Create"));
 			frm.page.set_inner_btn_group_as_primary(__("Create"));
@@ -80,6 +84,65 @@ function run(frm, method, args, msg) {
 		frappe.show_alert({ message: msg(r.message || 0), indicator: "green" });
 	});
 	frm.is_dirty() ? frm.save().then(go) : go();
+}
+
+// Set margin (and, for imported items, the freight method) on many rows at once:
+// tick the rows in the grid, then press the button under the grid.
+function add_bulk_button(frm, table, with_freight) {
+	const grid = frm.fields_dict[table] && frm.fields_dict[table].grid;
+	if (!grid || grid.__iaes_bulk) return;
+	grid.__iaes_bulk = true;
+	grid.add_custom_button(__("Set for Selected Rows"), () => bulk_dialog(frm, table, with_freight));
+}
+
+function bulk_dialog(frm, table, with_freight) {
+	if (frm.doc.docstatus !== 0) return;
+	const grid = frm.fields_dict[table].grid;
+	let rows = grid.get_selected_children();
+	const all = !rows.length;
+	if (all) rows = frm.doc[table] || [];
+	if (!rows.length) {
+		frappe.msgprint(__("There are no rows in this table yet."));
+		return;
+	}
+	const fields = [
+		{ fieldtype: "HTML", options: `<p class="text-muted">${all
+			? __("No rows ticked: this will change all {0} rows. Tick rows in the grid first to change only those.", [rows.length])
+			: __("{0} ticked row(s) will be changed.", [rows.length])}</p>` },
+		{ fieldname: "margin", fieldtype: "Percent", label: __("Margin %"),
+			description: __("Leave blank to keep each row's margin.") },
+		{ fieldname: "clear_margin", fieldtype: "Check", label: __("Clear margin (use the group or section margin)") },
+	];
+	if (with_freight) {
+		fields.push(
+			{ fieldname: "freight_method", fieldtype: "Select", label: __("Freight Method"), default: "Leave as is",
+				options: ["Leave as is", "As supplier row", "DHL Table", "Per kg", "Fixed", "Included in price"].join("\n") },
+			{ fieldname: "freight_value", fieldtype: "Currency", label: __("Freight Rate per kg (TZS)"),
+				depends_on: "eval:doc.freight_method=='Per kg'",
+				description: __("Blank = the supplier row's rate or the origin rate. A fixed amount is typed on each row.") },
+		);
+	}
+	const d = new frappe.ui.Dialog({
+		title: __("Set for Selected Rows"),
+		fields,
+		primary_action_label: __("Apply and Save"),
+		primary_action(v) {
+			const has_margin = v.margin !== undefined && v.margin !== null && v.margin !== "";
+			rows.forEach((r) => {
+				if (v.clear_margin) r.margin_override = 0;
+				else if (has_margin) r.margin_override = flt(v.margin);
+				if (with_freight && v.freight_method && v.freight_method !== "Leave as is") {
+					r.freight_method = v.freight_method === "As supplier row" ? "" : v.freight_method;
+					if (v.freight_method === "Per kg") r.freight_value = flt(v.freight_value);
+					else if (v.freight_method !== "Fixed") r.freight_value = 0;
+				}
+			});
+			d.hide();
+			frm.dirty();
+			frm.save();
+		},
+	});
+	d.show();
 }
 
 function apply_template(frm) {

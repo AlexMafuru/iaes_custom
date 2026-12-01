@@ -38,6 +38,7 @@
   "sb_a_items",
   "imported_items",
   "sb_a_ship",
+  "freight_method_all",
   "shipments",
   "sb_a_offers",
   "offers",
@@ -301,6 +302,13 @@
    "fieldtype": "Section Break",
    "label": "Supplier shipments",
    "depends_on": "eval:doc.quotation_type!='Installation only'"
+  },
+  {
+   "fieldname": "freight_method_all",
+   "fieldtype": "Select",
+   "label": "Freight Method for All Suppliers",
+   "options": "\nDHL Table\nPer kg\nFixed",
+   "description": "Used by every supplier row whose Freight Method is blank. Blank = automatic (DHL for small parcels, else per kg). A supplier row's own method, or an item's own method, still wins."
   },
   {
    "fieldname": "shipments",
@@ -613,7 +621,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 03:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",
