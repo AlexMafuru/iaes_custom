@@ -65,6 +65,10 @@ item can have its own *Freight Method* (row detail, or *Set for Selected Rows*):
 travel as one DHL parcel, per kg lines pay their weight × rate (blank rate = the shipment's or origin's), a
 Fixed item carries its typed amount, and *Included in price* adds none. Order: item, supplier row, sheet, automatic.
 
+*Fill Columns for Selected Rows* under the Shipments grid copies a freight method, freight rate / amount, TBS,
+port, Swissport / port handling, local transport or storage figure to the ticked supplier rows (all rows when
+none are ticked). Blank boxes leave that column as it is.
+
 The DHL table holds the **DHL Express Worldwide Import** rate card of 22 Oct 2026 (non-documents) including the
 official per-kg adders above 70 kg, the 5% account discount and a fuel surcharge % (enter the current one).
 The DHL price is shown as a reference for any shipment within the table.

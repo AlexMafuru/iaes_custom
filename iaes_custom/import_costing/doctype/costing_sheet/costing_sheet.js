@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Alex and contributors
 // Costing Sheet form. All calculation happens on the server when the sheet is saved.
 
-const IAES_COSTING_BUILD = "import-costing 2026-12-01.2";
+const IAES_COSTING_BUILD = "import-costing 2026-12-01.3";
 console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
@@ -49,6 +49,7 @@ frappe.ui.form.on("Costing Sheet", {
 		if (frm.doc.docstatus === 0) {
 			add_bulk_button(frm, "imported_items", true);
 			add_bulk_button(frm, "local_items", false);
+			add_shipments_bulk_button(frm);
 		}
 		if (frm.doc.docstatus === 1 && !frm.doc.quotation) {
 			frm.add_custom_button(__("Quotation"), () => make_quotation(frm), __("Create"));
@@ -136,6 +137,68 @@ function bulk_dialog(frm, table, with_freight) {
 					if (v.freight_method === "Per kg") r.freight_value = flt(v.freight_value);
 					else if (v.freight_method !== "Fixed") r.freight_value = 0;
 				}
+			});
+			d.hide();
+			frm.dirty();
+			frm.save();
+		},
+	});
+	d.show();
+}
+
+// Shipments: type a figure once and copy it down the column, to the ticked
+// supplier rows or to all of them. A box left blank leaves that column as it is.
+const SHIPMENT_BULK_FIELDS = [
+	["freight_value", __("Freight Rate per kg / Fixed Amount (TZS)")],
+	["tbs_amount", __("TBS (TZS)")],
+	["port_charges", __("Port Charges (TZS)")],
+	["handling_charges", __("Swissport (air) / Port Handling (sea) (TZS)")],
+	["transport_amount", __("Local Transport Amount (TZS)")],
+	["other_fixed", __("Storage, Guarantee and Other (TZS)")],
+];
+
+function add_shipments_bulk_button(frm) {
+	const grid = frm.fields_dict.shipments && frm.fields_dict.shipments.grid;
+	if (!grid || grid.__iaes_bulk) return;
+	grid.__iaes_bulk = true;
+	grid.add_custom_button(__("Fill Columns for Selected Rows"), () => shipments_bulk_dialog(frm));
+}
+
+function shipments_bulk_dialog(frm) {
+	if (frm.doc.docstatus !== 0) return;
+	let rows = frm.fields_dict.shipments.grid.get_selected_children();
+	const all = !rows.length;
+	if (all) rows = frm.doc.shipments || [];
+	if (!rows.length) {
+		frappe.msgprint(__("There are no supplier rows yet."));
+		return;
+	}
+	const fields = [
+		{ fieldtype: "HTML", options: `<p class="text-muted">${all
+			? __("No rows ticked: this fills all {0} supplier rows. Tick rows first to fill only those.", [rows.length])
+			: __("{0} ticked supplier row(s) will be filled.", [rows.length])}
+			${__("Leave a box blank to keep what each row has. Type 0 to clear a column.")}</p>` },
+		{ fieldname: "freight_method", fieldtype: "Select", label: __("Freight Method"), default: "Leave as is",
+			options: ["Leave as is", "Automatic (blank)", "DHL Table", "Per kg", "Fixed"].join("\n") },
+	];
+	SHIPMENT_BULK_FIELDS.forEach(([fieldname, label]) => fields.push({ fieldname, label, fieldtype: "Currency" }));
+	const d = new frappe.ui.Dialog({
+		title: __("Fill Columns for Selected Rows"),
+		fields,
+		primary_action_label: __("Apply and Save"),
+		primary_action() {
+			const v = d.get_values(true) || {};
+			const typed = (f) => {
+				const raw = d.get_field(f).get_input_value ? d.get_field(f).get_input_value() : v[f];
+				return raw !== undefined && raw !== null && String(raw).trim() !== "";
+			};
+			rows.forEach((r) => {
+				if (v.freight_method && v.freight_method !== "Leave as is") {
+					r.freight_method = v.freight_method === "Automatic (blank)" ? "" : v.freight_method;
+				}
+				SHIPMENT_BULK_FIELDS.forEach(([f]) => {
+					if (typed(f)) r[f] = flt(v[f]);
+				});
 			});
 			d.hide();
 			frm.dirty();
