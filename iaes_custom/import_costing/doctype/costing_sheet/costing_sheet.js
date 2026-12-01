@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Alex and contributors
 // Costing Sheet form. All calculation happens on the server when the sheet is saved.
 
-const IAES_COSTING_BUILD = "import-costing 2026-12-01.3";
+const IAES_COSTING_BUILD = "import-costing 2026-12-01.4";
 console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
@@ -51,12 +51,17 @@ frappe.ui.form.on("Costing Sheet", {
 			add_bulk_button(frm, "local_items", false);
 			add_shipments_bulk_button(frm);
 		}
-		if (frm.doc.docstatus === 1 && !frm.doc.quotation) {
+		const live = (frm.doc.__onload && frm.doc.__onload.live_quotation) || {};
+		if (frm.doc.docstatus === 1 && (!live.name || live.docstatus === 2)) {
 			frm.add_custom_button(__("Quotation"), () => make_quotation(frm), __("Create"));
 			frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
-		if (frm.doc.quotation) {
-			frm.add_custom_button(__("Open Quotation"), () => frappe.set_route("Form", "Quotation", frm.doc.quotation));
+		if (frm.doc.docstatus === 1 && live.name && live.docstatus !== 2) {
+			frm.add_custom_button(__("Update Quotation"), () => update_quotation(frm, live));
+		}
+		const open_q = live.name || frm.doc.quotation;
+		if (open_q) {
+			frm.add_custom_button(__("Open Quotation"), () => frappe.set_route("Form", "Quotation", open_q));
 		}
 		frm.set_df_property("override_approved", "read_only",
 			!frappe.user.has_role(frm.doc.__onload?.approver_role || "Sales Manager"));
@@ -241,6 +246,39 @@ function make_quotation(frm) {
 				args: { source_name: frm.doc.name, mode: v.mode },
 				freeze: true,
 			}).then((r) => r.message && frappe.set_route("Form", "Quotation", r.message));
+		},
+	});
+	d.show();
+}
+
+function update_quotation(frm, live) {
+	if (live.docstatus === 1) {
+		frappe.msgprint({
+			title: __("Quotation is submitted"),
+			indicator: "orange",
+			message: __("Quotation {0} is submitted and may already be with the customer, so it is not changed here. To send the new prices: open {0}, click Cancel, then Amend, save the amended Quotation, and come back to click Update Quotation.", [live.name]),
+		});
+		return;
+	}
+	const d = new frappe.ui.Dialog({
+		title: __("Update Quotation {0}", [live.name]),
+		fields: [{
+			fieldname: "mode", fieldtype: "Select", label: __("Layout"), options: "Grouped\nItemised",
+			default: frm.doc.quotation_layout || "Grouped",
+			description: __("The lines of the Draft Quotation are replaced with the prices on this sheet. Customer, terms and taxes on the Quotation are kept. Lines added or edited by hand on the Quotation are replaced."),
+		}],
+		primary_action_label: __("Update"),
+		primary_action(v) {
+			d.hide();
+			frappe.call({
+				method: "iaes_custom.import_costing.doctype.costing_sheet.costing_sheet.update_quotation",
+				args: { source_name: frm.doc.name, mode: v.mode },
+				freeze: true,
+			}).then((r) => {
+				if (!r.message) return;
+				frappe.show_alert({ message: __("Quotation {0} updated", [r.message]), indicator: "green" });
+				frm.reload_doc();
+			});
 		},
 	});
 	d.show();

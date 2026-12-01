@@ -295,6 +295,76 @@ class TestCostingSheet(FrappeTestCase):
 		cs.onload()
 		self.assertIn(f'href="/app/quotation/{qn}"', cs.get_onload().connections_html)
 
+	def _quoted_fcc(self):
+		item = "_Test Remote IO Box"
+		if not frappe.db.exists("Item", item):
+			frappe.get_doc(
+				dict(
+					doctype="Item",
+					item_code=item,
+					stock_uom="Nos",
+					item_group=make_group("Item Group", "_Test Costing", "All Item Groups"),
+					is_stock_item=0,
+				)
+			).insert()
+		cs = self.build_fcc()
+		cs.selling_groups[0].item_code = item
+		cs.save()
+		cs.submit()
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import make_quotation
+
+		return cs, make_quotation(cs.name, "Grouped")
+
+	def _amend(self, cs, sets):
+		cs.reload()
+		cs.cancel()
+		new = frappe.copy_doc(cs)
+		new.amended_from = cs.name
+		new.docstatus = 0
+		new.sets = sets
+		new.insert()
+		new.selling_groups[0].item_code = "_Test Remote IO Box"
+		new.save()
+		return new
+
+	def test_draft_quotation_follows_amended_sheet(self):
+		cs, qn = self._quoted_fcc()
+		self.assertEqual(frappe.db.get_value("Costing Sheet", cs.name, "quotation_layout"), "Grouped")
+		new = self._amend(cs, 5)
+		new.submit()
+		q = frappe.get_doc("Quotation", qn)
+		self.assertEqual(q.docstatus, 0)
+		self.assertEqual(len(q.items), 1)
+		self.assertEqual(q.items[0].qty, 5)
+		self.assertEqual(q.costing_sheet, new.name)
+		self.assertEqual(frappe.db.get_value("Costing Sheet", new.name, "quotation"), qn)
+		self.assertEqual(frappe.db.get_value("Costing Sheet", new.name, "status"), "Quoted")
+
+	def test_submitted_quotation_is_not_changed_and_can_be_revised(self):
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import (
+			find_quotation,
+			update_quotation,
+		)
+
+		cs, qn = self._quoted_fcc()
+		q = frappe.get_doc("Quotation", qn)
+		q.submit()
+		cs.reload()
+		self.assertEqual(find_quotation(cs), (qn, 1))
+		self.assertRaises(frappe.ValidationError, update_quotation, cs.name)
+		# the sheet's link back must not stop the Quotation from being cancelled
+		q.cancel()
+		q2 = frappe.copy_doc(q)
+		q2.amended_from = q.name
+		q2.docstatus = 0
+		q2.insert()
+		new = self._amend(cs, 4)
+		new.submit()
+		q2.reload()
+		self.assertEqual(q2.items[0].qty, 4)
+		self.assertEqual(q2.costing_sheet, new.name)
+		self.assertEqual(find_quotation(new), (q2.name, 0))
+
 	def test_get_supplier_quotations(self):
 		item = "_Test Costing Part 1085176"
 		if not frappe.db.exists("Item", item):

@@ -141,7 +141,11 @@ doc_events = {
     "Purchase Invoice": {
         "on_submit": "iaes_custom.iaes_custom.hooks_pinv_task.on_pinv_submit",
         "on_cancel":  "iaes_custom.iaes_custom.hooks_pinv_task.on_pinv_cancel",
-    }
+    },
+    # Import Costing: let a Quotation made from a Costing Sheet be cancelled
+    "Quotation": {
+        "on_cancel": "iaes_custom.import_costing.quotation.on_cancel",
+    },
 }
 
 # Scheduled Tasks
@@ -266,6 +270,8 @@ doctype_js = {
     "Lead": "public/js/lead_visit_button.js",
     # Import Costing: "Create > Costing Sheet"
     "Opportunity": "public/js/opportunity_costing_button.js",
+    # Import Costing: refresh a draft Quotation from its Costing Sheet
+    "Quotation": "public/js/quotation_costing.js",
 }
 
 

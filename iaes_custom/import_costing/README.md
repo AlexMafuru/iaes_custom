@@ -85,6 +85,17 @@ the requested items. A user with the approver role (default *Sales Manager*) can
 From a submitted sheet: **Create → Quotation**, *Grouped* (one line per selling group) or *Itemised*. Labour, site
 and other costs outside a group go as one lump-sum line each, using the items set in Costing Settings.
 
+### Keeping the Quotation in step with the sheet
+
+A submitted sheet is changed by Cancel → Amend → Submit. The Quotation follows it:
+
+- **Draft Quotation**: when the amended sheet is submitted, its lines are rewritten from the sheet (same layout as
+  before). Customer, terms and tax template stay; lines typed by hand on the Quotation are replaced. **Update Quotation**
+  on the sheet, or **Refresh from Costing Sheet** on the Quotation, does the same at any time.
+- **Submitted Quotation**: never changed, since it may already be with the customer. Cancel it, Amend it, then click
+  **Update Quotation** on the sheet. The amended Quotation is found through its *Amended From*.
+- The sheet's link to its Quotation no longer stops the Quotation from being cancelled (`import_costing/quotation.py`).
+
 ## Tests
 
 ```bash
