@@ -296,6 +296,8 @@ scheduler_events = {
 override_doctype_dashboards = {
     "Customer": "iaes_custom.visit_management.dashboards.get_customer_dashboard_data",
     "Lead": "iaes_custom.visit_management.dashboards.get_lead_dashboard_data",
+    # Import Costing: Costing Sheet on the Opportunity's Connections tab
+    "Opportunity": "iaes_custom.import_costing.dashboards.get_opportunity_dashboard_data",
 }
 
 after_install = [
