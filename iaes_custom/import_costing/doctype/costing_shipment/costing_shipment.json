@@ -22,13 +22,13 @@
   "insurance_pct",
   "clearing_pct",
   "transport_pct",
-  "transport_amount",
   "cb_sh2",
   "psi_amount",
   "tbs_amount",
   "port_charges",
   "dhl_service_fee",
   "handling_charges",
+  "transport_amount",
   "other_fixed",
   "charges_set",
   "fixed_charges",
@@ -91,9 +91,7 @@
    "fieldname": "origin",
    "fieldtype": "Link",
    "label": "Origin Country",
-   "options": "Country",
-   "in_list_view": 1,
-   "columns": 1
+   "options": "Country"
   },
   {
    "fieldname": "zone",
@@ -117,16 +115,18 @@
    "fieldtype": "Select",
    "label": "Freight Method",
    "options": "\nDHL Table\nPer kg\nFixed",
+   "description": "Blank = default from Costing Settings (DHL up to the switch weight, then Per kg).",
    "in_list_view": 1,
-   "columns": 1,
-   "description": "Blank = default from Costing Settings (DHL up to the switch weight, then Per kg)."
+   "columns": 1
   },
   {
    "fieldname": "freight_value",
    "fieldtype": "Currency",
    "label": "Freight Rate per kg / Fixed Amount (TZS)",
    "options": "TZS",
-   "depends_on": "eval:in_list(['Per kg','Fixed'], doc.freight_method) || !doc.freight_method"
+   "depends_on": "eval:in_list(['Per kg','Fixed'], doc.freight_method) || !doc.freight_method",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "discount_pct",
@@ -172,13 +172,6 @@
    "description": "Used when no Local Transport Amount is typed."
   },
   {
-   "fieldname": "transport_amount",
-   "fieldtype": "Currency",
-   "label": "Local Transport Amount (TZS)",
-   "options": "TZS",
-   "description": "Typed amount for this shipment. When filled, it replaces the % of CIF."
-  },
-  {
    "fieldname": "cb_sh2",
    "fieldtype": "Column Break"
   },
@@ -194,13 +187,17 @@
    "fieldtype": "Currency",
    "label": "TBS (TZS)",
    "options": "TZS",
-   "description": "30,000 service fee; 180,000 when TBS orders physical verification."
+   "description": "30,000 service fee; 180,000 when TBS orders physical verification.",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "port_charges",
    "fieldtype": "Currency",
    "label": "Port Charges (TZS)",
-   "options": "TZS"
+   "options": "TZS",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "dhl_service_fee",
@@ -214,13 +211,26 @@
    "fieldtype": "Currency",
    "label": "Swissport (air) / Port Handling (sea) (TZS)",
    "options": "TZS",
-   "description": "Swissport invoice for air; ICD / terminal and shipping line charges for sea."
+   "description": "Swissport invoice for air; ICD / terminal and shipping line charges for sea.",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "transport_amount",
+   "fieldtype": "Currency",
+   "label": "Local Transport Amount (TZS)",
+   "options": "TZS",
+   "description": "Typed amount for this shipment. When filled, it replaces the Local Transport % of CIF.",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "other_fixed",
    "fieldtype": "Currency",
    "label": "Storage, Guarantee and Other (TZS)",
-   "options": "TZS"
+   "options": "TZS",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "charges_set",
@@ -266,8 +276,6 @@
    "fieldtype": "Currency",
    "label": "Freight",
    "options": "TZS",
-   "in_list_view": 1,
-   "columns": 2,
    "read_only": 1
   },
   {
@@ -352,9 +360,9 @@
    "fieldtype": "Currency",
    "label": "Landed Cost",
    "options": "TZS",
+   "read_only": 1,
    "in_list_view": 1,
-   "columns": 2,
-   "read_only": 1
+   "columns": 1
   },
   {
    "fieldname": "factor",
@@ -387,7 +395,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 22:00:00.000000",
+ "modified": "2026-12-01 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Shipment",
