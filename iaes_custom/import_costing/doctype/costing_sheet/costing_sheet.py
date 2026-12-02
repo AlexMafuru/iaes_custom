@@ -1108,6 +1108,17 @@ def buildup_steps(doc):
 	]
 
 
+def buildup_quotation_currency(doc):
+	"""(currency, rate) to show next to the company currency on the Summary, or
+	(None, 0) when the Quotation Currency is blank, the company currency, or has no
+	rate yet. Display only: uses the stored Quotation Exchange Rate."""
+	cur = doc.get("quotation_currency")
+	rate = flt(doc.get("quotation_fx_rate"))
+	if not cur or cur == doc.company_currency() or rate <= 0:
+		return None, 0.0
+	return cur, rate
+
+
 def render_buildup(doc):
 	if not any(flt(sh.fob) > 0 for sh in doc.shipments):
 		return '<div class="text-muted">{}</div>'.format(
@@ -1117,9 +1128,14 @@ def render_buildup(doc):
 		)
 	steps = buildup_steps(doc)
 	fob = steps[0][1]
+	cc = doc.company_currency()
+	qc, qrate = buildup_quotation_currency(doc)
 
-	def money(v):
-		return frappe.format_value(v, {"fieldtype": "Currency", "options": "TZS"}, currency="TZS")
+	def money(v, cur=cc):
+		return frappe.format_value(v, {"fieldtype": "Currency", "options": cur}, currency=cur)
+
+	def qmoney(v):
+		return money(v / qrate, qc)
 
 	rows, running = [], 0.0
 	for label, amount, subtotal, always in steps:
@@ -1130,19 +1146,31 @@ def render_buildup(doc):
 		value = amount if subtotal else running
 		pct = f"{value / fob * 100:.1f}%" if fob else ""
 		style = ' style="font-weight:600;background:var(--subtle-fg)"' if subtotal else ""
+		cells = ["" if subtotal else money(amount), money(value)]
+		if qc:
+			cells += ["" if subtotal else qmoney(amount), qmoney(value)]
+		cells.append(pct)
 		rows.append(
-			'<tr{}><td>{}</td><td class="text-right">{}</td><td class="text-right">{}</td>'
-			'<td class="text-right">{}</td></tr>'.format(
+			"<tr{}><td>{}</td>{}</tr>".format(
 				style,
 				escape_html(("= " if subtotal else "+ ") + label if label != steps[0][0] else label),
-				"" if subtotal else money(amount),
-				money(value),
-				pct,
+				"".join('<td class="text-right">{}</td>'.format(c) for c in cells),
 			)
 		)
-	head = "<tr><th>{}</th><th class='text-right'>{}</th><th class='text-right'>{}</th><th class='text-right'>{}</th></tr>".format(
-		_("Step"), _("Amount"), _("Running total"), _("% of FOB")
+	heads = [_("Amount ({0})").format(cc), _("Running total ({0})").format(cc)]
+	if qc:
+		heads += [_("Amount ({0})").format(qc), _("Running total ({0})").format(qc)]
+	heads.append(_("% of FOB"))
+	head = "<tr><th>{}</th>{}</tr>".format(
+		_("Step"), "".join("<th class='text-right'>{}</th>".format(h) for h in heads)
 	)
+	rate_line = ""
+	if qc:
+		rate_line = '<div class="text-muted small" style="margin-bottom:6px">{}</div>'.format(
+			_("{0} figures at the Quotation Exchange Rate: 1 {0} = {1} {2}.").format(
+				qc, frappe.format_value(qrate, {"fieldtype": "Float"}), cc
+			)
+		)
 	note = ""
 	if any(flt(doc.get("cost_" + s)) for s in "bcde"):
 		note = '<div class="text-muted small">{}</div>'.format(
@@ -1159,8 +1187,76 @@ def render_buildup(doc):
 		)
 	)
 	return (
-		'<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}{}'.format(
-			head, "".join(rows), note, hint
+		'{}<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}{}{}'.format(
+			rate_line, head, "".join(rows), note, hint, render_totals_qc(doc)
+		)
+	)
+
+
+def render_totals_qc(doc):
+	"""The Totals section (sections A to E and grand totals) in the Quotation
+	Currency, beside the company-currency figures. Empty when no Quotation
+	Currency applies. Display only."""
+	qc, qrate = buildup_quotation_currency(doc)
+	if not qc:
+		return ""
+	cc = doc.company_currency()
+
+	def money(v, cur):
+		return frappe.format_value(v, {"fieldtype": "Currency", "options": cur}, currency=cur)
+
+	lines = [
+		(_("A. Imported goods"), doc.cost_a, doc.sp_a),
+		(_("B. Local goods"), doc.cost_b, doc.sp_b),
+		(_("C. Labour"), doc.cost_c, doc.sp_c),
+		(_("D. Site and installation"), doc.cost_d, doc.sp_d),
+		(_("E. Other costs"), doc.cost_e, doc.sp_e),
+	]
+	rows = []
+	for label, cost, sp in lines:
+		if not flt(cost) and not flt(sp):
+			continue
+		rows.append((label, flt(cost), flt(sp), False))
+	rows.append((_("Total (excl. VAT)"), flt(doc.total_cost), flt(doc.total_selling), True))
+	body = []
+	for label, cost, sp, bold in rows:
+		style = ' style="font-weight:600;background:var(--subtle-fg)"' if bold else ""
+		cells = [money(cost, cc), money(sp, cc), money(cost / qrate, qc), money(sp / qrate, qc)]
+		body.append(
+			"<tr{}><td>{}</td>{}</tr>".format(
+				style,
+				escape_html(label),
+				"".join('<td class="text-right">{}</td>'.format(c) for c in cells),
+			)
+		)
+	for label, v in (
+		(_("Gross profit"), doc.gross_profit),
+		(_("VAT"), doc.vat_amount),
+		(_("Total incl. VAT"), doc.total_incl_vat),
+	):
+		style = ' style="font-weight:600"' if label == _("Total incl. VAT") else ""
+		body.append(
+			'<tr{}><td>{}</td><td></td><td class="text-right">{}</td><td></td>'
+			'<td class="text-right">{}</td></tr>'.format(
+				style, escape_html(label), money(flt(v), cc), money(flt(v) / qrate, qc)
+			)
+		)
+	head = "<tr><th>{}</th>{}</tr>".format(
+		_("Totals"),
+		"".join(
+			"<th class='text-right'>{}</th>".format(h)
+			for h in (
+				_("Cost ({0})").format(cc),
+				_("Selling ({0})").format(cc),
+				_("Cost ({0})").format(qc),
+				_("Selling ({0})").format(qc),
+			)
+		),
+	)
+	return (
+		'<div style="font-weight:600;margin-top:16px;margin-bottom:6px">{}</div>'
+		'<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>'.format(
+			_("Totals in {0} and {1} (sections A to E, as saved)").format(cc, qc), head, "".join(body)
 		)
 	)
 
