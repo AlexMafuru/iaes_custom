@@ -295,6 +295,34 @@ class TestCostingSheet(FrappeTestCase):
 		cs.onload()
 		self.assertIn(f'href="/app/quotation/{qn}"', cs.get_onload().connections_html)
 
+	def test_make_quotation_in_quotation_currency(self):
+		item = "_Test Remote IO Box"
+		if not frappe.db.exists("Item", item):
+			frappe.get_doc(
+				dict(
+					doctype="Item",
+					item_code=item,
+					stock_uom="Nos",
+					item_group=make_group("Item Group", "_Test Costing", "All Item Groups"),
+					is_stock_item=0,
+				)
+			).insert()
+		cs = self.build_fcc()
+		cs.selling_groups[0].item_code = item
+		cur = cs.shipments[0].currency
+		cs.quotation_currency = cur
+		cs.save()
+		rate = cs.quotation_fx_rate
+		self.assertGreater(rate, 1)
+		self.assertAlmostEqual(cs.total_selling_qc, cs.total_selling / rate, places=2)
+		cs.submit()
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import make_quotation
+
+		q = frappe.get_doc("Quotation", make_quotation(cs.name, "Grouped"))
+		self.assertEqual(q.currency, cur)
+		self.assertAlmostEqual(q.conversion_rate, rate, places=4)
+		self.assertAlmostEqual(q.items[0].rate, round(33665900 / rate, 2), places=2)
+
 	def _quoted_fcc(self):
 		item = "_Test Remote IO Box"
 		if not frappe.db.exists("Item", item):

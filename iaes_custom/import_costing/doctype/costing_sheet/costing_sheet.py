@@ -57,7 +57,14 @@ class CostingSheet(Document):
 		self.set_shipment_defaults()
 		self.award_local_offers()
 		self.calculate()
+		self.set_quotation_currency()
 		self.set_status()
+
+	def before_update_after_submit(self):
+		# Quotation Currency may be changed on a submitted sheet
+		self.settings = get_settings()
+		self._fx_cache = None
+		self.set_quotation_currency()
 
 	def before_submit(self):
 		if cint(self.error_count) and not cint(self.override_approved):
@@ -141,6 +148,43 @@ class CostingSheet(Document):
 			self.override_by = frappe.session.user
 		else:
 			self.override_by = None
+
+	def quotation_rate(self):
+		"""(currency, rate) for the customer Quotation: company currency per 1 unit
+		of the Quotation Currency. Uses the rate this sheet applies to that currency
+		on its Shipments (buffer included), else the FX table. Rate 0 = no rate."""
+		cc = self.company_currency()
+		cur = self.quotation_currency or cc
+		if cur == cc:
+			return cur, 1.0
+		for sh in self.shipments:
+			if sh.currency == cur and flt(sh.fx_rate):
+				return cur, flt(sh.fx_rate)
+		if getattr(self, "settings", None) is None:
+			self.settings = get_settings()
+		r = self.fx_table().get(cur)
+		if r and flt(r.rate):
+			return cur, flt(r.rate) * (1 + flt(r.buffer_pct) / PCT)
+		return cur, 0.0
+
+	def set_quotation_currency(self):
+		cur, rate = self.quotation_rate()
+		if cur == self.company_currency():
+			self.quotation_fx_rate = 0
+			self.total_selling_qc = self.vat_amount_qc = self.total_incl_vat_qc = 0
+			return
+		self.quotation_fx_rate = rate
+		if not rate:
+			self.total_selling_qc = self.vat_amount_qc = self.total_incl_vat_qc = 0
+			frappe.msgprint(
+				_("No exchange rate for {0}. Add it to Costing Settings or Currency Exchange.").format(cur),
+				indicator="orange",
+				alert=True,
+			)
+			return
+		self.total_selling_qc = flt(self.total_selling) / rate
+		self.vat_amount_qc = flt(self.vat_amount) / rate
+		self.total_incl_vat_qc = flt(self.total_incl_vat) / rate
 
 	def company_currency(self):
 		if self.company:
@@ -1354,8 +1398,23 @@ def guess_layout(cs, q):
 	return "Grouped"
 
 
-def fill_quotation_items(cs, q, mode):
+def _set_quotation_currency(cs, q):
+	"""Put the sheet's Quotation Currency and rate on the Quotation; return the rate."""
+	cur, rate = cs.quotation_rate()
+	if not rate:
+		frappe.throw(
+			_("No exchange rate for {0}. Add it to Costing Settings or Currency Exchange, or clear Quotation Currency.").format(cur)
+		)
+	q.currency = cur
+	q.conversion_rate = rate
+	return rate
+
+
+def fill_quotation_items(cs, q, mode, rate=1.0):
 	"""Replace the Quotation's lines with the selling prices on the sheet.
+
+	Prices are in the company currency on the sheet; each line is divided by
+	``rate`` (company currency per unit of the Quotation's currency).
 
 	mode = "Grouped": rows with a Selling Group become one line per group;
 	       "Itemised": every imported/local row is its own line.
@@ -1367,13 +1426,15 @@ def fill_quotation_items(cs, q, mode):
 	grouped = mode != "Itemised"
 	used_groups = set()
 
-	def add(item_code, qty, rate, description=None, uom=None):
+	fx = flt(rate) or 1.0
+
+	def add(item_code, qty, price, description=None, uom=None):
 		if not item_code:
 			frappe.throw(_("Missing Item for quotation line: {0}").format(description or ""))
 		row = {
 			"item_code": item_code,
 			"qty": qty,
-			"rate": rate,
+			"rate": flt(flt(price) / fx, 2) if fx != 1 else price,
 			"prevdoc_doctype": "Opportunity",
 			"prevdoc_docname": opp_name,
 		}
@@ -1420,13 +1481,26 @@ def fill_quotation_items(cs, q, mode):
 		add(lump[table], 1, amount, labels[table])
 
 
+def _apply_currency(cs, currency):
+	"""Store the Quotation Currency chosen in the dialog on the (submitted) sheet."""
+	if currency is None:
+		return
+	currency = currency or None
+	if currency == cs.company_currency():
+		currency = None
+	if (cs.quotation_currency or None) != currency:
+		cs.quotation_currency = currency
+		cs.save()
+
+
 def _link_sheet(cs, qname, mode):
 	cs.db_set({"quotation": qname, "quotation_layout": mode, "status": "Quoted"})
 
 
 @frappe.whitelist()
-def make_quotation(source_name, mode="Grouped"):
-	"""Create a draft customer Quotation from a submitted Costing Sheet."""
+def make_quotation(source_name, mode="Grouped", currency=None):
+	"""Create a draft customer Quotation from a submitted Costing Sheet, in the
+	sheet's Quotation Currency (``currency`` from the dialog changes it first)."""
 	cs = frappe.get_doc("Costing Sheet", source_name)
 	cs.check_permission("read")
 	_check_quotable(cs)
@@ -1438,6 +1512,7 @@ def make_quotation(source_name, mode="Grouped"):
 			_("Quotation {0} already exists for this costing. Use Update Quotation instead.").format(existing)
 		)
 
+	_apply_currency(cs, currency)
 	opp = frappe.get_doc("Opportunity", cs.opportunity)
 	q = frappe.new_doc("Quotation")
 	q.quotation_to = opp.opportunity_from
@@ -1445,12 +1520,11 @@ def make_quotation(source_name, mode="Grouped"):
 	q.opportunity = opp.name
 	q.company = cs.company
 	q.transaction_date = nowdate()
-	q.currency = frappe.get_cached_value("Company", cs.company, "default_currency")
-	q.conversion_rate = 1
+	rate = _set_quotation_currency(cs, q)
 	q.ignore_pricing_rule = 1
 	q.order_type = "Sales"
 	q.costing_sheet = cs.name
-	fill_quotation_items(cs, q, mode)
+	fill_quotation_items(cs, q, mode, rate)
 	q.insert()
 	_link_sheet(cs, q.name, mode)
 	return q.name
@@ -1477,7 +1551,8 @@ def refresh_quotation(cs, mode=None):
 	q = frappe.get_doc("Quotation", qname)
 	q.check_permission("write")
 	mode = mode if mode in LAYOUTS else (cs.quotation_layout or guess_layout(cs, q))
-	fill_quotation_items(cs, q, mode)
+	rate = _set_quotation_currency(cs, q)
+	fill_quotation_items(cs, q, mode, rate)
 	q.costing_sheet = cs.name
 	q.ignore_pricing_rule = 1
 	q.save()
@@ -1487,7 +1562,9 @@ def refresh_quotation(cs, mode=None):
 
 
 @frappe.whitelist()
-def update_quotation(source_name, mode=None):
+def update_quotation(source_name, mode=None, currency=None):
 	cs = frappe.get_doc("Costing Sheet", source_name)
 	cs.check_permission("read")
+	_check_quotable(cs)
+	_apply_currency(cs, currency)
 	return refresh_quotation(cs, mode)

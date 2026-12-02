@@ -248,13 +248,17 @@ function make_quotation(frm) {
 		fields: [{
 			fieldname: "mode", fieldtype: "Select", label: __("Layout"), options: "Grouped\nItemised", default: "Grouped",
 			description: __("Grouped: rows with a Selling Group become one line per group. Itemised: every goods row is its own line. Labour and site costs outside a group are one lump-sum line."),
+		}, {
+			fieldname: "currency", fieldtype: "Link", options: "Currency", label: __("Quotation Currency"),
+			default: frm.doc.quotation_currency || "",
+			description: __("Leave blank for the company currency. Prices are converted at this sheet's rate for that currency (see Quotation Exchange Rate)."),
 		}],
 		primary_action_label: __("Create"),
 		primary_action(v) {
 			d.hide();
 			frappe.call({
 				method: "iaes_custom.import_costing.doctype.costing_sheet.costing_sheet.make_quotation",
-				args: { source_name: frm.doc.name, mode: v.mode },
+				args: { source_name: frm.doc.name, mode: v.mode, currency: v.currency || "" },
 				freeze: true,
 			}).then((r) => r.message && frappe.set_route("Form", "Quotation", r.message));
 		},
@@ -277,13 +281,17 @@ function update_quotation(frm, live) {
 			fieldname: "mode", fieldtype: "Select", label: __("Layout"), options: "Grouped\nItemised",
 			default: frm.doc.quotation_layout || "Grouped",
 			description: __("The lines of the Draft Quotation are replaced with the prices on this sheet. Customer, terms and taxes on the Quotation are kept. Lines added or edited by hand on the Quotation are replaced."),
+		}, {
+			fieldname: "currency", fieldtype: "Link", options: "Currency", label: __("Quotation Currency"),
+			default: frm.doc.quotation_currency || "",
+			description: __("Leave blank for the company currency. Prices are converted at this sheet's rate for that currency (see Quotation Exchange Rate)."),
 		}],
 		primary_action_label: __("Update"),
 		primary_action(v) {
 			d.hide();
 			frappe.call({
 				method: "iaes_custom.import_costing.doctype.costing_sheet.costing_sheet.update_quotation",
-				args: { source_name: frm.doc.name, mode: v.mode },
+				args: { source_name: frm.doc.name, mode: v.mode, currency: v.currency || "" },
 				freeze: true,
 			}).then((r) => {
 				if (!r.message) return;
