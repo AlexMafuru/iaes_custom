@@ -804,3 +804,54 @@ def _group_totals(data, buckets, sets, enabled):
 		else:
 			gg["qty"], gg["rate"] = sets, gg["sp_per_set"]
 	return groups
+
+
+# ---------------------------------------------------------------- local goods offers
+
+
+def award_local_offers(rows: list[dict], offers: list[dict]) -> list[str]:
+	"""Pick the offer each Local Goods row is costed at.
+
+	rows:   dicts with item_code and award_override (a supplier, optional)
+	offers: dicts with item_code, supplier and unit_cost (company currency)
+
+	Offers are matched to rows by Item. A row with matching priced offers takes the
+	offer from its award_override supplier, else the cheapest (first one on a tie).
+	Writes to each row: offer (index into offers or None), cheapest_offer,
+	lowest_unit_cost. Writes awarded / cheapest flags on the offers. A row with no
+	matching offer is left alone, so rows typed by hand keep their own unit cost.
+	Returns warning messages (row idx, text) for overrides that have no offer."""
+	by_code = {}
+	for i, o in enumerate(offers):
+		o["awarded"] = 0
+		o["cheapest"] = 0
+		if o.get("item_code") and flt(o.get("unit_cost")) > 0:
+			by_code.setdefault(o["item_code"], []).append(i)
+	warnings = []
+	for r in rows:
+		r["offer"] = r["cheapest_offer"] = None
+		r["lowest_unit_cost"] = 0.0
+		idxs = by_code.get(r.get("item_code")) or []
+		if not idxs:
+			if r.get("award_override"):
+				warnings.append(
+					(r.get("idx"), f"Award to {r['award_override']}: no local offer for this item")
+				)
+			continue
+		cheapest = min(idxs, key=lambda i: (flt(offers[i]["unit_cost"]), i))
+		chosen = cheapest
+		want = r.get("award_override")
+		if want:
+			mine = [i for i in idxs if offers[i].get("supplier") == want]
+			if mine:
+				chosen = min(mine, key=lambda i: (flt(offers[i]["unit_cost"]), i))
+			else:
+				warnings.append(
+					(r.get("idx"), f"Award to {want}: no offer from this supplier - cheapest used")
+				)
+		r["offer"] = chosen
+		r["cheapest_offer"] = cheapest
+		r["lowest_unit_cost"] = flt(offers[cheapest]["unit_cost"])
+		offers[cheapest]["cheapest"] = 1
+		offers[chosen]["awarded"] = 1
+	return warnings

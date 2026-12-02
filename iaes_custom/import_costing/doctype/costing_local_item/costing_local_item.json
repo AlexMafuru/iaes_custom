@@ -12,6 +12,11 @@
   "uom",
   "unit_cost",
   "selling_group",
+  "award_override",
+  "awarded_supplier",
+  "cheapest_supplier",
+  "lowest_unit_cost",
+  "supplier_quotation",
   "cb_lo",
   "margin_override",
   "margin_used",
@@ -64,7 +69,9 @@
    "label": "Unit Cost (TZS)",
    "options": "TZS",
    "in_list_view": 1,
-   "columns": 1
+   "columns": 1,
+   "read_only_depends_on": "eval:doc.awarded_supplier",
+   "description": "Typed, or taken from the awarded local offer when the row has one."
   },
   {
    "fieldname": "selling_group",
@@ -72,6 +79,41 @@
    "label": "Selling Group",
    "in_list_view": 1,
    "columns": 1
+  },
+  {
+   "fieldname": "award_override",
+   "fieldtype": "Link",
+   "label": "Award to Supplier",
+   "options": "Supplier",
+   "description": "Blank = the cheapest local offer for this Item (B. Local Goods > Local supplier offers)."
+  },
+  {
+   "fieldname": "awarded_supplier",
+   "fieldtype": "Link",
+   "label": "Awarded Supplier",
+   "options": "Supplier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cheapest_supplier",
+   "fieldtype": "Link",
+   "label": "Cheapest Supplier",
+   "options": "Supplier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lowest_unit_cost",
+   "fieldtype": "Currency",
+   "label": "Lowest Offer (TZS)",
+   "options": "TZS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier_quotation",
+   "fieldtype": "Link",
+   "label": "Supplier Quotation",
+   "options": "Supplier Quotation",
+   "read_only": 1
   },
   {
    "fieldname": "cb_lo",
@@ -133,7 +175,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Local Item",

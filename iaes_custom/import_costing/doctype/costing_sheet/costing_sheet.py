@@ -55,6 +55,7 @@ class CostingSheet(Document):
 		self.set_margin_defaults()
 		self.validate_override_permission()
 		self.set_shipment_defaults()
+		self.award_local_offers()
 		self.calculate()
 		self.set_status()
 
@@ -164,6 +165,7 @@ class CostingSheet(Document):
 				source=_("Costing Settings"),
 			)
 		wanted = {sh.currency for sh in self.shipments if sh.currency and sh.currency != to_cur}
+		wanted.update(o.currency for o in self.local_offers if o.currency and o.currency != to_cur)
 		wanted.update(out.keys())
 		for cur in wanted:
 			ce = latest_currency_exchange(cur, to_cur, on)
@@ -232,6 +234,60 @@ class CostingSheet(Document):
 				if not flt(sh.get(f)):
 					sh.set(f, v)
 		sh.charges_set = 1
+
+	def award_local_offers(self):
+		"""Convert local offers to the company currency and cost each Local Goods row at
+		its awarded offer (cheapest, or the row's Award to Supplier). Rows with no
+		matching offer keep the unit cost typed on them, so older sheets are unchanged."""
+		self._local_warnings = []
+		if not self.local_offers:
+			for row in self.local_items:
+				if row.awarded_supplier:
+					self._clear_local_award(row)
+			return
+		fx = self.fx_table()
+		cc = self.company_currency()
+		for o in self.local_offers:
+			if not o.currency or o.currency == cc:
+				o.fx_rate = 1
+			elif o.currency in fx:
+				r = fx[o.currency]
+				o.fx_rate = flt(r.rate) * (1 + flt(r.buffer_pct) / PCT)
+			else:
+				o.fx_rate = 0
+			o.unit_cost = flt(o.unit_price) * flt(o.fx_rate)
+		offers = [
+			dict(item_code=o.item_code, supplier=o.supplier, unit_cost=flt(o.unit_cost))
+			for o in self.local_offers
+		]
+		rows = [
+			dict(idx=r.idx, item_code=r.item_code, award_override=r.award_override)
+			for r in self.local_items
+		]
+		self._local_warnings = engine.award_local_offers(rows, offers)
+		for o, d in zip(self.local_offers, offers, strict=True):
+			o.awarded = d["awarded"]
+			o.cheapest = d["cheapest"]
+		for row, d in zip(self.local_items, rows, strict=True):
+			if d["offer"] is None:
+				if row.awarded_supplier:
+					self._clear_local_award(row)
+				continue
+			won = self.local_offers[d["offer"]]
+			if not row.supplier_note or row.supplier_note == row.awarded_supplier:
+				row.supplier_note = won.supplier
+			row.awarded_supplier = won.supplier
+			row.cheapest_supplier = self.local_offers[d["cheapest_offer"]].supplier
+			row.lowest_unit_cost = d["lowest_unit_cost"]
+			row.supplier_quotation = won.supplier_quotation
+			row.unit_cost = won.unit_cost
+
+	def _clear_local_award(self, row):
+		# the offers are gone: keep the last unit cost, now editable again
+		if row.supplier_note == row.awarded_supplier:
+			row.supplier_note = None
+		row.awarded_supplier = row.cheapest_supplier = row.supplier_quotation = None
+		row.lowest_unit_cost = 0
 
 	# ------------------------------------------------------------ engine
 	def engine_settings(self):
@@ -489,6 +545,8 @@ class CostingSheet(Document):
 		max_age = cint(s.fx_max_age_days)
 		fx = self.fx_table()
 		used = {sh.currency for sh in self.shipments if any(o.supplier == sh.supplier for o in self.offers)}
+		cc = self.company_currency()
+		used.update(o.currency for o in self.local_offers if o.currency and o.currency != cc)
 		for cur in sorted(c for c in used if c in fx):
 			r = fx[cur]
 			if not r.rate_date:
@@ -511,6 +569,20 @@ class CostingSheet(Document):
 						).format(cur, frappe.format(getdate(r.rate_date), "Date"), max_age),
 					)
 				)
+		for o in self.local_offers:
+			if flt(o.unit_price) > 0 and not flt(o.fx_rate):
+				checks.append(
+					dict(
+						level=engine.ERROR,
+						table="local_offers",
+						idx=o.idx,
+						message=_("No {0} exchange rate for local offer from {1}").format(
+							o.currency, o.supplier
+						),
+					)
+				)
+		for idx, msg in getattr(self, "_local_warnings", None) or []:
+			checks.append(dict(level=engine.WARNING, table="local_items", idx=idx, message=msg))
 		if not self.opportunity:
 			checks.append(dict(level=engine.ERROR, table="", idx=None, message=_("No Opportunity linked")))
 
@@ -546,10 +618,18 @@ class CostingSheet(Document):
 	@frappe.whitelist()
 	def get_supplier_quotations(self):
 		"""Add every non-cancelled Supplier Quotation linked to the Opportunity, directly
-		or through a Request for Quotation raised for it."""
+		or through a Request for Quotation raised for it.
+
+		Quotations from imported suppliers become a shipment row plus offers in
+		A. Imported Goods. Quotations from local suppliers (see is_local_supplier)
+		become Local Offers in B. Local Goods, with no import charges; each quoted Item
+		gets a Local Goods row, moved over from A when it was only requested there.
+		Local quotations that an earlier Get put into A are moved to B."""
 		if not self.opportunity:
 			frappe.throw(_("Set the Opportunity first."))
+		moved_back = self._move_local_shipments_out()
 		existing = {sh.supplier_quotation for sh in self.shipments if sh.supplier_quotation}
+		existing.update(o.supplier_quotation for o in self.local_offers if o.supplier_quotation)
 		names = set(
 			frappe.get_all(
 				"Supplier Quotation",
@@ -575,6 +655,8 @@ class CostingSheet(Document):
 		)
 		added = 0
 		skipped = []  # (supplier quotation, part / item) of lines without a price
+		local_sqs = []
+		local_lines = {}  # item_code -> first priced SQ line, to create the Local Goods row
 		for sq in sqs:
 			if sq.name in existing:
 				continue
@@ -586,6 +668,25 @@ class CostingSheet(Document):
 				else:
 					skipped.append((sq.name, it.manufacturer_part_no or it.item_code))
 			if not priced:
+				continue
+			if is_local_supplier(sq.supplier, sq.currency, self.company):
+				for it in priced:
+					self.append(
+						"local_offers",
+						{
+							"supplier": sq.supplier,
+							"item_code": it.item_code,
+							"description": frappe.utils.strip_html(it.description or it.item_name or "")[:500],
+							"supplier_quotation": sq.name,
+							"supplier_quotation_item": it.name,
+							"currency": sq.currency,
+							"unit_price": flt(it.rate) / (flt(it.conversion_factor) or 1),
+						},
+					)
+					if it.item_code:
+						local_lines.setdefault(it.item_code, it)
+				local_sqs.append(sq.name)
+				added += 1
 				continue
 			if not any(sh.supplier == sq.supplier for sh in self.shipments):
 				self.append(
@@ -617,6 +718,33 @@ class CostingSheet(Document):
 					},
 				)
 			added += 1
+		moved, kept_in_a = self._add_local_rows(local_lines)
+		notes = []
+		if moved_back:
+			notes.append(
+				_("Moved from A. Imported Goods to B. Local Goods (local suppliers): {0}.").format(
+					", ".join(escape_html(x) for x in moved_back)
+				)
+			)
+		if local_sqs:
+			notes.append(
+				_("Local Supplier Quotations added to B. Local Goods: {0}.").format(
+					", ".join(escape_html(x) for x in local_sqs)
+				)
+			)
+		if moved:
+			notes.append(
+				_("Requested items moved from A to B: {0}.").format(", ".join(escape_html(x) for x in moved))
+			)
+		if kept_in_a:
+			notes.append(
+				_(
+					"These items also have imported offers, so they stay in A and their local offers are "
+					"not used yet: {0}. To buy them locally, delete the row in A and add the Item in B."
+				).format(", ".join(escape_html(x) for x in kept_in_a))
+			)
+		if notes:
+			frappe.msgprint("<br><br>".join(notes), title=_("Local suppliers"), indicator="blue")
 		if skipped:
 			frappe.msgprint(
 				_("These supplier lines have no price and were not added as offers:")
@@ -632,6 +760,76 @@ class CostingSheet(Document):
 			)
 		self.save()
 		return added
+
+	def _move_local_shipments_out(self):
+		"""Take out shipment rows (and their offers) that an earlier Get created from a
+		local supplier's quotation, so the quotation is fetched again into B."""
+		gone = [
+			sh
+			for sh in self.shipments
+			if sh.supplier_quotation
+			and is_local_supplier(sh.supplier, sh.currency, self.company)
+		]
+		if not gone:
+			return []
+		suppliers = {sh.supplier for sh in gone}
+		for sh in gone:
+			self.remove(sh)
+		for o in [o for o in self.offers if o.supplier in suppliers]:
+			self.remove(o)
+		for row in self.imported_items:
+			if row.award_override in suppliers:
+				row.award_override = None
+				row.override_reason = None
+		_renumber(self, "shipments", "offers")
+		return [sh.supplier_quotation for sh in gone]
+
+	def _add_local_rows(self, lines):
+		"""Give each Item with a local offer a Local Goods row. A row that is only a
+		requested line in A (no imported offer for it) is moved to B."""
+		have_b = {r.item_code for r in self.local_items if r.item_code}
+		moved, kept = [], []
+		for code, it in lines.items():
+			if code in have_b:
+				continue
+			a_row = next((r for r in self.imported_items if r.item_code == code), None)
+			if a_row is not None and self._has_imported_offer(a_row):
+				kept.append(code)
+				continue
+			if a_row is not None:
+				self.append(
+					"local_items",
+					{
+						"item_code": code,
+						"description": a_row.description,
+						"qty_per_set": a_row.qty_per_set,
+						"uom": a_row.uom,
+						"selling_group": a_row.selling_group,
+						"margin_override": a_row.margin_override,
+					},
+				)
+				self.remove(a_row)
+				moved.append(code)
+			else:
+				self.append(
+					"local_items",
+					{
+						"item_code": code,
+						"description": frappe.utils.strip_html(it.description or it.item_name or "")[:500],
+						"qty_per_set": flt(it.qty) or 1,
+						"uom": it.uom,
+					},
+				)
+			have_b.add(code)
+		_renumber(self, "imported_items", "local_items")
+		return moved, kept
+
+	def _has_imported_offer(self, row):
+		pk = engine.normalise_key(row.part_no)
+		return any(
+			(o.item_code and o.item_code == row.item_code) or (pk and engine.normalise_key(o.part_no) == pk)
+			for o in self.offers
+		)
 
 	@frappe.whitelist()
 	def get_opportunity_items(self):
@@ -716,6 +914,39 @@ class CostingSheet(Document):
 # ---------------------------------------------------------------- helpers
 
 
+def _renumber(doc, *tables):
+	for t in tables:
+		for i, r in enumerate(doc.get(t), 1):
+			r.idx = i
+
+
+def is_local_supplier(supplier, currency=None, company=None):
+	"""True when a supplier's quotations are costed as local goods (B), not imports (A).
+
+	The Supplier's "Costing: Local or Imported" field decides when set. Left blank,
+	the supplier is local when its country is the company's country, or when it
+	quotes in the company currency."""
+	if not supplier:
+		return False
+	choice = None
+	if frappe.get_meta("Supplier").has_field("costing_origin"):
+		choice = frappe.db.get_value("Supplier", supplier, "costing_origin")
+	if choice == "Local":
+		return True
+	if choice == "Imported":
+		return False
+	company = company or frappe.defaults.get_user_default("Company")
+	home_country = None
+	home_currency = "TZS"
+	if company:
+		home_country = frappe.get_cached_value("Company", company, "country")
+		home_currency = frappe.get_cached_value("Company", company, "default_currency") or "TZS"
+	if currency and currency == home_currency:
+		return True
+	country = frappe.get_cached_value("Supplier", supplier, "country")
+	return bool(country and home_country and country == home_country)
+
+
 def latest_currency_exchange(from_currency, to_currency, on_date):
 	"""Latest ERPNext Currency Exchange record for this pair dated on or before on_date."""
 	rows = frappe.get_all(
@@ -770,6 +1001,7 @@ TABLE_LABELS = {
 	"offers": "A. Supplier offer",
 	"shipments": "A. Shipment",
 	"local_items": "B. Local goods",
+	"local_offers": "B. Local offer",
 	"labour_items": "C. Labour",
 	"site_items": "D. Site costs",
 	"other_items": "E. Other costs",

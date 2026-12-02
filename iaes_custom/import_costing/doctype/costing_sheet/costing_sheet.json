@@ -45,6 +45,8 @@
   "offers",
   "tab_b",
   "local_items",
+  "sb_b_offers",
+  "local_offers",
   "tab_c",
   "sb_c",
   "labour_items",
@@ -351,6 +353,18 @@
    "options": "Costing Local Item"
   },
   {
+   "fieldname": "sb_b_offers",
+   "fieldtype": "Section Break",
+   "label": "Local supplier offers",
+   "description": "Lines from local Supplier Quotations (Get > Supplier Quotations). A Local Goods row uses the cheapest offer for its Item, or the supplier in its Award to Supplier column. A supplier is local when its Supplier record says Costing: Local, or (left blank) when its country is the company's country or it quotes in the company currency."
+  },
+  {
+   "fieldname": "local_offers",
+   "fieldtype": "Table",
+   "label": "Local Offers",
+   "options": "Costing Local Offer"
+  },
+  {
    "fieldname": "tab_c",
    "fieldtype": "Tab Break",
    "label": "C. Labour"
@@ -632,7 +646,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 15:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",
