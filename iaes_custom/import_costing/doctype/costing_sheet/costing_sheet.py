@@ -34,6 +34,7 @@ class CostingSheet(Document):
 		# checks_html is an HTML field, which Frappe does not store: send the rendered
 		# list with the form so the Summary tab can show it
 		self.set_onload("checks_html", render_checks(json.loads(self.checks_json or "[]")))
+		self.fill_quotation_currency_totals()
 		self.set_onload("buildup_html", render_buildup(self))
 		if self.docstatus == 1:
 			qname, state = find_quotation(self)
@@ -182,6 +183,19 @@ class CostingSheet(Document):
 				alert=True,
 			)
 			return
+		self.total_selling_qc = flt(self.total_selling) / rate
+		self.vat_amount_qc = flt(self.vat_amount) / rate
+		self.total_incl_vat_qc = flt(self.total_incl_vat) / rate
+
+	def fill_quotation_currency_totals(self):
+		"""On a sheet not saved since its Quotation Currency was set, the stored
+		Quotation Currency totals are still 0. Fill them for display (not saved)."""
+		if not self.quotation_currency or flt(self.total_selling_qc):
+			return
+		cur, rate = buildup_quotation_currency(self)
+		if not cur:
+			return
+		self.quotation_fx_rate = rate
 		self.total_selling_qc = flt(self.total_selling) / rate
 		self.vat_amount_qc = flt(self.vat_amount) / rate
 		self.total_incl_vat_qc = flt(self.total_incl_vat) / rate
@@ -1113,8 +1127,16 @@ def buildup_quotation_currency(doc):
 	(None, 0) when the Quotation Currency is blank, the company currency, or has no
 	rate yet. Display only: uses the stored Quotation Exchange Rate."""
 	cur = doc.get("quotation_currency")
+	if not cur or cur == doc.company_currency():
+		return None, 0.0
 	rate = flt(doc.get("quotation_fx_rate"))
-	if not cur or cur == doc.company_currency() or rate <= 0:
+	if rate <= 0:
+		# sheet not saved since the currency was chosen: look the rate up now
+		try:
+			rate = flt(doc.quotation_rate()[1])
+		except Exception:
+			rate = 0.0
+	if rate <= 0:
 		return None, 0.0
 	return cur, rate
 
