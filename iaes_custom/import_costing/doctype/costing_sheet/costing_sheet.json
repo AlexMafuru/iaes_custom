@@ -20,6 +20,8 @@
   "status",
   "quotation",
   "quotation_layout",
+  "quotation_currency",
+  "quotation_fx_rate",
   "amended_from",
   "sb_margins",
   "margin_a",
@@ -82,6 +84,10 @@
   "cb_g2",
   "vat_amount",
   "total_incl_vat",
+  "cb_g3",
+  "total_selling_qc",
+  "vat_amount_qc",
+  "total_incl_vat_qc",
   "sb_checks",
   "error_count",
   "warning_count",
@@ -208,6 +214,24 @@
    "read_only": 1,
    "depends_on": "quotation",
    "description": "Layout used when the Quotation was made. Update Quotation uses the same one."
+  },
+  {
+   "fieldname": "quotation_currency",
+   "fieldtype": "Link",
+   "label": "Quotation Currency",
+   "options": "Currency",
+   "allow_on_submit": 1,
+   "description": "Currency of the customer Quotation, e.g. USD. Blank = company currency. The costing itself is always in the company currency; the selling prices are converted at the Quotation Exchange Rate. Can be changed after submit."
+  },
+  {
+   "fieldname": "quotation_fx_rate",
+   "fieldtype": "Float",
+   "label": "Quotation Exchange Rate",
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "precision": "4",
+   "depends_on": "quotation_currency",
+   "description": "Company currency per 1 unit of the Quotation Currency: the rate this sheet uses for that currency on the Shipments, buffer included, or the latest exchange rate if no shipment is in that currency."
   },
   {
    "fieldname": "amended_from",
@@ -575,6 +599,37 @@
    "read_only": 1
   },
   {
+   "fieldname": "cb_g3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_selling_qc",
+   "fieldtype": "Currency",
+   "label": "Total Selling in Quotation Currency (excl. VAT)",
+   "options": "quotation_currency",
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "depends_on": "quotation_currency"
+  },
+  {
+   "fieldname": "vat_amount_qc",
+   "fieldtype": "Currency",
+   "label": "VAT in Quotation Currency",
+   "options": "quotation_currency",
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "depends_on": "quotation_currency"
+  },
+  {
+   "fieldname": "total_incl_vat_qc",
+   "fieldtype": "Currency",
+   "label": "Total incl. VAT in Quotation Currency",
+   "options": "quotation_currency",
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "depends_on": "quotation_currency"
+  },
+  {
    "fieldname": "sb_checks",
    "fieldtype": "Section Break",
    "label": "Checks"
@@ -646,7 +701,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-02 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",
