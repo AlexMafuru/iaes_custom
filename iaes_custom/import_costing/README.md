@@ -14,7 +14,7 @@ The calculation reproduces the Excel model `IAES_Import_Costing_Model_v3_FCC_OPT
 | **Installation Template** | Reusable packages of labour, site, local-goods and other rows (seeded: site installation, panel assembly per box, panel base per box). |
 
 Custom fields (created on migrate): Customs Tariff Number → *Import Duty %*, *IDL %*, *Duty Source*;
-Country → *DHL Express Zone*; Quotation → *Costing Sheet*.
+Country → *DHL Express Zone*; Supplier → *Costing: Local or Imported*; Quotation → *Costing Sheet*.
 Opportunity gets a **Create → Costing Sheet** button.
 
 ## Sections and quotation types
@@ -53,6 +53,21 @@ Details tab. *Set for Selected Rows* under the Imported and Local grids sets or 
 rows (all rows when none are ticked).
 
 **Selling groups** sell many rows as one Quotation line (FCC: about 30 components + assembly = one box).
+
+## Local suppliers (section B)
+
+*Get → Supplier Quotations* sorts quotations by supplier. A supplier is **local** when its Supplier record has
+*Costing: Local or Imported* = Local, or, left blank, when its country is the company's country or the quotation
+is in the company currency (TZS). *Imported* on the Supplier forces section A.
+
+- Local quotation lines go to **B. Local Goods → Local supplier offers** (supplier, Supplier Quotation, price,
+  converted to TZS with the FX buffer when quoted in another currency). No shipment row, duty or import charges.
+- Each quoted Item gets a Local Goods row. If the Item was only requested in A (no imported offer), the row moves
+  from A to B with its qty, selling group and margin. If it also has imported offers it stays in A, and Get says so.
+- A Local Goods row with offers for its Item is costed at the cheapest one, or at the supplier in *Award to
+  Supplier*; *Awarded Supplier*, *Cheapest Supplier*, *Lowest Offer* and *Supplier Quotation* show the result.
+  Rows with no offer keep the unit cost typed on them, so older sheets do not change.
+- Pressing Get on a sheet where an earlier Get put a local quotation into A moves it to B.
 
 ## Freight
 

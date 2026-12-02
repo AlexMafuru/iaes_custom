@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Alex and contributors
 // Costing Sheet form. All calculation happens on the server when the sheet is saved.
 
-const IAES_COSTING_BUILD = "import-costing 2026-12-01.4";
+const IAES_COSTING_BUILD = "import-costing 2026-12-02.1";
 console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
@@ -16,6 +16,17 @@ frappe.ui.form.on("Costing Sheet", {
 			filters: { opportunity: doc.opportunity, docstatus: ["<", 2] },
 		}));
 		frm.set_query("labour_rate", "labour_items", () => ({ filters: { disabled: 0 } }));
+		// Award to Supplier on a Local Goods row: only suppliers with a local offer for that Item
+		frm.set_query("award_override", "local_items", (doc, cdt, cdn) => {
+			const row = locals[cdt][cdn];
+			const sups = (doc.local_offers || [])
+				.filter((o) => o.item_code && o.item_code === row.item_code)
+				.map((o) => o.supplier);
+			return { filters: { name: ["in", sups.length ? sups : [""]] } };
+		});
+		frm.set_query("supplier_quotation", "local_offers", (doc) => ({
+			filters: { opportunity: doc.opportunity, docstatus: ["<", 2] },
+		}));
 	},
 
 	refresh(frm) {

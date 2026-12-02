@@ -6,6 +6,7 @@ Existing values are never overwritten, so rates edited in Costing Settings
 survive later migrations.
 
 - Custom fields: Customs Tariff Number (duty %, IDL %), Country (DHL zone),
+  Supplier (Costing: Local or Imported),
   Quotation (link back to the Costing Sheet)
 - Costing Settings: DHL Express Worldwide Import rate card of 22 Oct 2026,
   starting exchange rates from the Excel v3 model (dated so they show as stale)
@@ -56,6 +57,19 @@ CUSTOM_FIELDS = {
 			"label": "DHL Express Zone",
 			"insert_after": "code",
 			"description": "Zone 1 to 8 on the DHL Express import rate card.",
+			"module": MODULE,
+		},
+	],
+	"Supplier": [
+		{
+			"fieldname": "costing_origin",
+			"fieldtype": "Select",
+			"label": "Costing: Local or Imported",
+			"options": "\nLocal\nImported",
+			"insert_after": "country",
+			"description": "How Costing Sheets treat this supplier's quotations. Blank = automatic: Local "
+			"(B. Local Goods, no import charges) when the supplier's country is the company's country "
+			"or the quotation is in the company currency; otherwise Imported (A. Imported Goods).",
 			"module": MODULE,
 		},
 	],
