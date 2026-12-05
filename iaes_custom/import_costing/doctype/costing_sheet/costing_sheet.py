@@ -17,6 +17,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, date_diff, escape_html, flt, getdate, nowdate
 
 from iaes_custom.import_costing import engine
+from iaes_custom.import_costing.quotation import copy_opportunity_details
 
 PCT = 100.0  # Percent fields hold 0-100; the engine works in fractions
 
@@ -1642,6 +1643,7 @@ def make_quotation(source_name, mode="Grouped", currency=None):
 	q.ignore_pricing_rule = 1
 	q.order_type = "Sales"
 	q.costing_sheet = cs.name
+	copy_opportunity_details(opp, q)
 	fill_quotation_items(cs, q, mode, rate)
 	q.insert()
 	_link_sheet(cs, q.name, mode)
@@ -1671,10 +1673,17 @@ def refresh_quotation(cs, mode=None):
 	mode = mode if mode in LAYOUTS else (cs.quotation_layout or guess_layout(cs, q))
 	rate = _set_quotation_currency(cs, q)
 	fill_quotation_items(cs, q, mode, rate)
+	filled = []
+	if cs.opportunity and frappe.db.exists("Opportunity", cs.opportunity):
+		# Fill details left blank on the Quotation; never overwrite what was typed there
+		filled = copy_opportunity_details(frappe.get_doc("Opportunity", cs.opportunity), q)
 	q.costing_sheet = cs.name
 	q.ignore_pricing_rule = 1
 	q.save()
-	q.add_comment("Info", _("Lines refreshed from Costing Sheet {0} ({1} layout).").format(cs.name, mode))
+	note = _("Lines refreshed from Costing Sheet {0} ({1} layout).").format(cs.name, mode)
+	if filled:
+		note += " " + _("Filled from Opportunity {0}: {1}.").format(cs.opportunity, ", ".join(filled))
+	q.add_comment("Info", note)
 	_link_sheet(cs, q.name, mode)
 	return q.name
 
