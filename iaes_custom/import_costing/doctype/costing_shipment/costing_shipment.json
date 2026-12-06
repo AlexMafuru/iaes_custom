@@ -28,6 +28,7 @@
   "port_charges",
   "dhl_service_fee",
   "handling_charges",
+  "clearing_amount",
   "transport_amount",
   "other_fixed",
   "charges_set",
@@ -162,7 +163,8 @@
    "fieldname": "clearing_pct",
    "fieldtype": "Percent",
    "label": "Clearing % of CIF",
-   "read_only_depends_on": "use_default_charges"
+   "read_only_depends_on": "use_default_charges",
+   "description": "Used when no Clearing / Agency Amount is typed."
   },
   {
    "fieldname": "transport_pct",
@@ -214,6 +216,13 @@
    "description": "Swissport invoice for air; ICD / terminal and shipping line charges for sea.",
    "in_list_view": 1,
    "columns": 1
+  },
+  {
+   "fieldname": "clearing_amount",
+   "fieldtype": "Currency",
+   "label": "Clearing / Agency Amount (TZS)",
+   "options": "TZS",
+   "description": "Typed clearing / agency fee for this shipment. When filled, it replaces the Clearing % of CIF."
   },
   {
    "fieldname": "transport_amount",
@@ -395,7 +404,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 03:00:00.000000",
+ "modified": "2026-12-06 09:40:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Shipment",

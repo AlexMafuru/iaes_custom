@@ -382,6 +382,7 @@ class CostingSheet(Document):
 					insurance_pct=flt(sh.insurance_pct) / PCT,
 					clearing_pct=flt(sh.clearing_pct) / PCT,
 					transport_pct=flt(sh.transport_pct) / PCT,
+					clearing_amount=flt(sh.clearing_amount),
 					transport_amount=flt(sh.transport_amount),
 					psi=flt(sh.psi_amount),
 					fixed_charges=flt(sh.fixed_charges),
@@ -1202,7 +1203,8 @@ def render_buildup(doc):
 		_(
 			"These figures are calculated and cannot be typed here. To change them: supplier price on the"
 			" Offers grid; discount, freight, TBS, port charges, DHL fee, Swissport / port handling, local"
-			" transport and storage on the Shipments grid (open a shipment row and untick"
+			" transport and storage on the Shipments grid; a fixed Clearing / Agency Amount in the shipment"
+			" row, which replaces the clearing % (open a shipment row and untick"
 			' "Use Costing Settings Rates" to change insurance, inspection, clearing and transport %);'
 			" duty on the HS code or Duty % Override on the offer; RDL and CPF in Costing Settings;"
 			" margin on the Details tab. Then click Recalculate."
