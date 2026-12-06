@@ -222,7 +222,9 @@
    "fieldtype": "Currency",
    "label": "Clearing / Agency Amount (TZS)",
    "options": "TZS",
-   "description": "Typed clearing / agency fee for this shipment. When filled, it replaces the Clearing % of CIF."
+   "description": "Typed clearing / agency fee for this shipment. When filled, it replaces the Clearing % of CIF.",
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "fieldname": "transport_amount",
@@ -237,9 +239,7 @@
    "fieldname": "other_fixed",
    "fieldtype": "Currency",
    "label": "Storage, Guarantee and Other (TZS)",
-   "options": "TZS",
-   "in_list_view": 1,
-   "columns": 1
+   "options": "TZS"
   },
   {
    "fieldname": "charges_set",
@@ -404,7 +404,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-06 09:40:00.000000",
+ "modified": "2026-12-06 10:50:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Shipment",
