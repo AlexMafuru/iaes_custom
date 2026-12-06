@@ -169,6 +169,7 @@ const SHIPMENT_BULK_FIELDS = [
 	["tbs_amount", __("TBS (TZS)")],
 	["port_charges", __("Port Charges (TZS)")],
 	["handling_charges", __("Swissport (air) / Port Handling (sea) (TZS)")],
+	["clearing_amount", __("Clearing / Agency Amount (TZS)")],
 	["transport_amount", __("Local Transport Amount (TZS)")],
 	["other_fixed", __("Storage, Guarantee and Other (TZS)")],
 ];
