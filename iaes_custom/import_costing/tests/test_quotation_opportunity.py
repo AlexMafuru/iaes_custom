@@ -49,7 +49,7 @@ class TestOpportunityDetails(unittest.TestCase):
 
 	def test_fills_blanks_only(self):
 		opp = D(name="OPTY-08829", enquiry_no="MGL/131026", enquiry_date="2026-11-09",
-			custom_scope="Electrical Materials", territory="Tanzania")
+			custom_scope=" Electrical Materials", territory="Tanzania")
 		q = D(opportunity=None, scope="", enquiry_no=None, enquiry_date=None, territory="Kenya")
 		filled = copy_opportunity_details(opp, q, pairs=self.pairs())
 		self.assertEqual(q.opportunity, "OPTY-08829")

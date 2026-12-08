@@ -107,6 +107,8 @@ def copy_opportunity_details(opp, q, only_blank=True, pairs=None):
 			options = [o.strip() for o in (dst.options or "").split("\n")]
 			if str(value) not in options:
 				continue
+		if isinstance(value, str):
+			value = value.strip()  # e.g. " Electrical Materials" typed with a leading space
 		if dst.fieldtype == "Data" and isinstance(value, str):
 			value = _strip_html(value).strip()[: (dst.get("length") or 140)]
 		if q.get(dst.fieldname) == value:
