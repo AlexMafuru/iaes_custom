@@ -227,6 +227,22 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertAlmostEqual(added, steps["Landed cost"], delta=1)
 		self.assertIn("Landed cost", render_buildup(cs))
 
+	def test_cost_buildup_basis_column(self):
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import (
+			buildup_basis,
+			buildup_steps,
+			render_buildup,
+		)
+
+		cs = self.build_fcc()
+		basis = buildup_basis(cs)
+		labels = {label for label, *_rest in buildup_steps(cs)}
+		self.assertTrue(set(basis) <= labels)
+		self.assertEqual(basis["Port charges"], "Fixed")
+		self.assertIn("of CIF", basis["RDL"])
+		self.assertIn("of selling price", basis["Margin"])
+		self.assertIn("Basis (Fixed or %)", render_buildup(cs))
+
 	def test_typed_charges_are_kept_and_dhl_fee_only_on_dhl(self):
 		s = frappe.get_single("Costing Settings")
 		s.dhl_service_fee = 35400

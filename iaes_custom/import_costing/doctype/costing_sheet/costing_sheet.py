@@ -383,6 +383,7 @@ class CostingSheet(Document):
 					insurance_pct=flt(sh.insurance_pct) / PCT,
 					clearing_pct=flt(sh.clearing_pct) / PCT,
 					transport_pct=flt(sh.transport_pct) / PCT,
+					clearing_amount=flt(sh.clearing_amount),
 					transport_amount=flt(sh.transport_amount),
 					psi=flt(sh.psi_amount),
 					fixed_charges=flt(sh.fixed_charges),
@@ -1123,6 +1124,134 @@ def buildup_steps(doc):
 	]
 
 
+def _pct_text(frac):
+	"""A fraction as a short percent: 0.016 -> '1.6%', 0.0025 -> '0.25%'."""
+	v = flt(frac) * PCT
+	if 0 < abs(v) < 0.005:
+		return "<0.01%"
+	return "{}%".format(f"{v:.2f}".rstrip("0").rstrip("."))
+
+
+def _combine_basis(labels):
+	"""One basis text from the per-shipment (or per-line) ones: the shared one, or
+	'Mixed: a, b' when they differ."""
+	seen = []
+	for lb in labels:
+		if lb and lb not in seen:
+			seen.append(lb)
+	if not seen:
+		return ""
+	if len(seen) == 1:
+		return seen[0]
+	return _("Mixed: {0}").format(", ".join(seen))
+
+
+def buildup_basis(doc):
+	"""How each build-up line is arrived at, keyed by the step label from
+	buildup_steps: 'Fixed' for a typed amount, or the rate applied and what it is a
+	percent of. Where shipments (or lines) use different bases or rates the text
+	says 'Mixed' and lists them. Display only, read from the saved results."""
+	ships = [sh for sh in doc.shipments if flt(sh.fob) > 0]
+	fixed = _("Fixed")
+	of_fob, of_cif = _("{0} of FOB"), _("{0} of CIF")
+
+	def ratio(sh, field, base):
+		b = flt(sh.get(base))
+		return flt(sh.get(field)) / b if b else 0.0
+
+	def pct_of(field, base, label):
+		return _combine_basis(
+			[label.format(_pct_text(ratio(sh, field, base))) for sh in ships if flt(sh.get(field))]
+		)
+
+	def typed_or_pct(field, typed_field):
+		# a typed amount on the shipment row replaces the % of CIF
+		return _combine_basis(
+			[
+				fixed if flt(sh.get(typed_field)) else of_cif.format(_pct_text(ratio(sh, field, "cif")))
+				for sh in ships
+				if flt(sh.get(field))
+			]
+		)
+
+	def insurance(sh):
+		return flt(sh.cif) - flt(sh.fob) - flt(sh.freight) - flt(sh.psi_amount)
+
+	freight_names = {
+		engine.FREIGHT_DHL: _("DHL table (by weight)"),
+		engine.FREIGHT_PER_KG: _("Per kg"),
+		engine.FREIGHT_FIXED: fixed,
+		engine.FREIGHT_INCLUDED: _("Included in price"),
+	}
+	freight = []
+	for sh in ships:
+		m = sh.freight_method_used or ""
+		if m == engine.FREIGHT_MIXED:
+			freight.append(_("Mixed by item"))
+		elif m:
+			freight.append(freight_names.get(m, _(m)))
+
+	discounts = [flt(sh.discount_pct) for sh in ships]
+	fob = _("Supplier quote")
+	if len(set(discounts)) > 1:
+		fob = _("Supplier quote, discount differs by supplier")
+	elif discounts and discounts[0]:
+		fob = _("Supplier quote less {0} discount").format(_pct_text(discounts[0] / PCT))
+
+	awarded_suppliers = {sh.supplier for sh in ships}
+	duty_rates = sorted(
+		{
+			round(flt(o.duty_used), 4)
+			for o in doc.offers
+			if o.awarded and flt(o.qty) > 0 and o.supplier in awarded_suppliers
+		}
+	)
+	if len(duty_rates) == 1:
+		duty = of_cif.format(_pct_text(duty_rates[0] / PCT))
+	elif duty_rates:
+		duty = _("Mixed: {0} to {1} of CIF by HS code").format(
+			_pct_text(duty_rates[0] / PCT), _pct_text(duty_rates[-1] / PCT)
+		)
+	else:
+		duty = pct_of("duty", "cif", of_cif)
+
+	margins = sorted({round(flt(r.margin_used), 4) for r in doc.imported_items if flt(r.total_sp) > 0})
+	on_sp = _("{0} of selling price")
+	if len(margins) == 1:
+		margin = on_sp.format(_pct_text(margins[0] / PCT))
+	elif margins:
+		margin = _("Mixed: {0} to {1} of selling price").format(
+			_pct_text(margins[0] / PCT), _pct_text(margins[-1] / PCT)
+		)
+	else:
+		margin = ""
+
+	return {
+		_("FOB (supplier price in TZS)"): fob,
+		_("Freight"): _combine_basis(freight),
+		_("Insurance"): _combine_basis(
+			[
+				of_fob.format(_pct_text(insurance(sh) / flt(sh.fob)))
+				for sh in ships
+				if abs(insurance(sh)) >= 0.005
+			]
+		),
+		_("Pre-shipment inspection"): fixed,
+		_("Import duty"): duty,
+		_("IDL"): pct_of("idl", "cif", of_cif),
+		_("RDL"): pct_of("rdl", "cif", of_cif),
+		_("CPF"): pct_of("cpf", "fob", of_fob),
+		_("TBS"): fixed,
+		_("Port charges"): fixed,
+		_("DHL service fee"): fixed,
+		_("Swissport (air) / port handling (sea)"): fixed,
+		_("Clearing / agency"): typed_or_pct("clearing", "clearing_amount"),
+		_("Storage, guarantee and other"): fixed,
+		_("Local transport"): typed_or_pct("transport", "transport_amount"),
+		_("Margin"): margin,
+	}
+
+
 def buildup_quotation_currency(doc):
 	"""(currency, rate) to show next to the company currency on the Summary, or
 	(None, 0) when the Quotation Currency is blank, the company currency, or has no
@@ -1150,6 +1279,7 @@ def render_buildup(doc):
 			)
 		)
 	steps = buildup_steps(doc)
+	basis = buildup_basis(doc)
 	fob = steps[0][1]
 	cc = doc.company_currency()
 	qc, qrate = buildup_quotation_currency(doc)
@@ -1174,9 +1304,10 @@ def render_buildup(doc):
 			cells += ["" if subtotal else qmoney(amount), qmoney(value)]
 		cells.append(pct)
 		rows.append(
-			"<tr{}><td>{}</td>{}</tr>".format(
+			"<tr{}><td>{}</td><td>{}</td>{}</tr>".format(
 				style,
 				escape_html(("= " if subtotal else "+ ") + label if label != steps[0][0] else label),
+				"" if subtotal else escape_html(basis.get(label, "")),
 				"".join('<td class="text-right">{}</td>'.format(c) for c in cells),
 			)
 		)
@@ -1184,8 +1315,8 @@ def render_buildup(doc):
 	if qc:
 		heads += [_("Amount ({0})").format(qc), _("Running total ({0})").format(qc)]
 	heads.append(_("% of FOB"))
-	head = "<tr><th>{}</th>{}</tr>".format(
-		_("Step"), "".join("<th class='text-right'>{}</th>".format(h) for h in heads)
+	head = "<tr><th>{}</th><th>{}</th>{}</tr>".format(
+		_("Step"), _("Basis (Fixed or %)"), "".join("<th class='text-right'>{}</th>".format(h) for h in heads)
 	)
 	rate_line = ""
 	if qc:
@@ -1203,10 +1334,12 @@ def render_buildup(doc):
 		_(
 			"These figures are calculated and cannot be typed here. To change them: supplier price on the"
 			" Offers grid; discount, freight, TBS, port charges, DHL fee, Swissport / port handling, local"
-			" transport and storage on the Shipments grid (open a shipment row and untick"
+			" transport and storage on the Shipments grid; a fixed Clearing / Agency Amount in the shipment"
+			" row, which replaces the clearing % (open a shipment row and untick"
 			' "Use Costing Settings Rates" to change insurance, inspection, clearing and transport %);'
 			" duty on the HS code or Duty % Override on the offer; RDL and CPF in Costing Settings;"
-			" margin on the Details tab. Then click Recalculate."
+			" margin on the Details tab. Then click Recalculate. The Basis column shows whether a line is a"
+			" typed (Fixed) amount or a percentage, and of what; Mixed means suppliers or items differ."
 		)
 	)
 	return (
@@ -1546,10 +1679,12 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 	used_groups = set()
 
 	fx = flt(rate) or 1.0
+	missing = []
 
-	def add(item_code, qty, price, description=None, uom=None):
+	def add(item_code, qty, price, description=None, uom=None, where=None):
 		if not item_code:
-			frappe.throw(_("Missing Item for quotation line: {0}").format(description or ""))
+			missing.append(where or description or "")
+			return
 		row = {
 			"item_code": item_code,
 			"qty": qty,
@@ -1570,7 +1705,17 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 				continue
 			if not flt(r.total_sp):
 				continue
-			add(r.item_code, flt(r.qty_per_set) * flt(cs.sets), r.unit_sp, r.description, r.uom)
+			# A goods line without its own Item (e.g. a tender lot typed straight
+			# into the sheet) goes on the Quotation under the generic Default Item
+			# for Selling Groups, keeping the line's own description.
+			add(
+				r.item_code or s.default_group_item,
+				flt(r.qty_per_set) * flt(cs.sets),
+				r.unit_sp,
+				r.description,
+				r.uom,
+				where=_("{0} row {1}: {2}").format(TABLE_LABELS.get(table, table), r.idx, r.description or r.part_no or ""),
+			)
 
 	lump = {
 		"labour_items": s.installation_item,
@@ -1595,9 +1740,26 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 
 	for g in cs.selling_groups:
 		if g.group_name in used_groups and flt(g.amount):
-			add(g.item_code or s.default_group_item, g.qty, g.rate, g.description or g.group_name, g.uom)
+			add(
+				g.item_code or s.default_group_item, g.qty, g.rate, g.description or g.group_name, g.uom,
+				where=_("Selling Group {0}").format(g.group_name),
+			)
 	for table, amount in lump_amount.items():
-		add(lump[table], 1, amount, labels[table])
+		add(
+			lump[table], 1, amount, labels[table],
+			where=_("{0} (lump sum; set the Item in Costing Settings > Quotation)").format(labels[table]),
+		)
+
+	if missing:
+		frappe.throw(
+			_("These quotation lines have no Item:")
+			+ "<ul>{}</ul>".format("".join("<li>{}</li>".format(escape_html(m)) for m in missing))
+			+ _(
+				"Fix: fill <b>Default Item for Selling Groups</b> (and the lump-sum Items) in Costing Settings > "
+				"Quotation. Goods lines without their own Item then use that Item and keep their description."
+			),
+			title=_("Missing Item for quotation"),
+		)
 
 
 def _apply_currency(cs, currency):

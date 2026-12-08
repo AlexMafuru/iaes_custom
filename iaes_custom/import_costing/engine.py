@@ -21,7 +21,9 @@ Section A - imported goods, two passes per supplier shipment
                    + pre-shipment inspection x FOB / shipment FOB
                    + freight x line weight / shipment weight
                      (by value when the shipment has no weights)
-        charges  = CIF x (duty % + IDL % + RDL % + clearing %)
+        charges  = CIF x (duty % + IDL % + RDL %)
+                   + clearing / agency (typed amount x FOB / shipment FOB,
+                     else CIF x clearing %)
                    + local transport (typed amount x FOB / shipment FOB,
                      else CIF x transport %)
                    + FOB x CPF %
@@ -349,6 +351,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 	dhl_fee = flt(ship.get("dhl_service_fee")) if fob > 0 and fr["uses_dhl"] else 0.0
 	fixed += dhl_fee
 	clearing = flt(ship.get("clearing_pct"))
+	clearing_fixed = flt(ship.get("clearing_amount")) if fob > 0 else 0.0
 	transport = flt(ship.get("transport_pct"))
 	transport_fixed = flt(ship.get("transport_amount")) if fob > 0 else 0.0
 	rdl, cpf = flt(rates.get("rdl_pct")), flt(rates.get("cpf_pct"))
@@ -362,8 +365,10 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		idl_amt = cif * ln["_idl"]
 		# a typed transport amount replaces the % of CIF
 		transport_amt = transport_fixed * share if transport_fixed else cif * transport
+		# a typed clearing / agency amount replaces the % of CIF the same way
+		clearing_amt = clearing_fixed * share if clearing_fixed else cif * clearing
 		charges = (
-			duty_amt + idl_amt + cif * (rdl + clearing) + transport_amt + ln["_fob"] * cpf + fixed * share
+			duty_amt + idl_amt + cif * rdl + clearing_amt + transport_amt + ln["_fob"] * cpf + fixed * share
 		)
 		landed = cif + charges
 		ln["_landed"] = landed
@@ -373,7 +378,7 @@ def _shipment_pass(ship: dict, lines: list[dict], rates: dict, settings: dict) -
 		tot["idl"] += idl_amt
 		tot["rdl"] += cif * rdl
 		tot["cpf"] += ln["_fob"] * cpf
-		tot["clearing"] += cif * clearing
+		tot["clearing"] += clearing_amt
 		tot["transport"] += transport_amt
 		tot["landed"] += landed
 		key = round(ln["_duty"], 4)
