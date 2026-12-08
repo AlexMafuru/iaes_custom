@@ -1678,10 +1678,12 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 	used_groups = set()
 
 	fx = flt(rate) or 1.0
+	missing = []
 
-	def add(item_code, qty, price, description=None, uom=None):
+	def add(item_code, qty, price, description=None, uom=None, where=None):
 		if not item_code:
-			frappe.throw(_("Missing Item for quotation line: {0}").format(description or ""))
+			missing.append(where or description or "")
+			return
 		row = {
 			"item_code": item_code,
 			"qty": qty,
@@ -1702,7 +1704,17 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 				continue
 			if not flt(r.total_sp):
 				continue
-			add(r.item_code, flt(r.qty_per_set) * flt(cs.sets), r.unit_sp, r.description, r.uom)
+			# A goods line without its own Item (e.g. a tender lot typed straight
+			# into the sheet) goes on the Quotation under the generic Default Item
+			# for Selling Groups, keeping the line's own description.
+			add(
+				r.item_code or s.default_group_item,
+				flt(r.qty_per_set) * flt(cs.sets),
+				r.unit_sp,
+				r.description,
+				r.uom,
+				where=_("{0} row {1}: {2}").format(TABLE_LABELS.get(table, table), r.idx, r.description or r.part_no or ""),
+			)
 
 	lump = {
 		"labour_items": s.installation_item,
@@ -1727,9 +1739,26 @@ def fill_quotation_items(cs, q, mode, rate=1.0):
 
 	for g in cs.selling_groups:
 		if g.group_name in used_groups and flt(g.amount):
-			add(g.item_code or s.default_group_item, g.qty, g.rate, g.description or g.group_name, g.uom)
+			add(
+				g.item_code or s.default_group_item, g.qty, g.rate, g.description or g.group_name, g.uom,
+				where=_("Selling Group {0}").format(g.group_name),
+			)
 	for table, amount in lump_amount.items():
-		add(lump[table], 1, amount, labels[table])
+		add(
+			lump[table], 1, amount, labels[table],
+			where=_("{0} (lump sum; set the Item in Costing Settings > Quotation)").format(labels[table]),
+		)
+
+	if missing:
+		frappe.throw(
+			_("These quotation lines have no Item:")
+			+ "<ul>{}</ul>".format("".join("<li>{}</li>".format(escape_html(m)) for m in missing))
+			+ _(
+				"Fix: fill <b>Default Item for Selling Groups</b> (and the lump-sum Items) in Costing Settings > "
+				"Quotation. Goods lines without their own Item then use that Item and keep their description."
+			),
+			title=_("Missing Item for quotation"),
+		)
 
 
 def _apply_currency(cs, currency):
