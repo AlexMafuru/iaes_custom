@@ -276,9 +276,63 @@ def seed_settings():
 		if not frappe.db.sql("select 1 from `tabSingles` where doctype='Costing Settings' and field=%s", k):
 			s.set(k, v)
 			changed = True
+	# margin guide (9 Dec 2026): seed once, keep later edits, even an emptied table
+	if not frappe.db.sql(
+		"select 1 from `tabSingles` where doctype='Costing Settings' and field='max_price_to_fob'"
+	):
+		s.max_price_to_fob = 2.5
+		if not s.get("margin_guide"):
+			for row in margin_guide_rows():
+				s.append("margin_guide", row)
+		changed = True
 	if changed:
 		s.flags.ignore_mandatory = True
 		s.save(ignore_permissions=True)
+
+
+# Suggested margin on selling price (landed cost basis) by customer industry and job
+# size, from IAES's won and lost orders since 2023 (agreed with Alex, 9 Dec 2026).
+# Bands: under 5m, 5m-30m, 30m-150m, over 150m TZS selling excl. VAT.
+MARGIN_GUIDE_SIZES = ((0, 5_000_000), (5_000_000, 30_000_000), (30_000_000, 150_000_000), (150_000_000, 0))
+MARGIN_GUIDE_BANDS = {
+	"Mining": ((30, 35), (25, 30), (20, 25), (15, 20)),
+	"Cement": ((30, 35), (25, 30), (20, 25), (15, 20)),
+	"Food & beverage": ((30, 38), (28, 32), (22, 28), (18, 22)),
+	"Water utilities": ((25, 30), (18, 25), (12, 18), (10, 15)),
+	"Resellers": ((15, 20), (12, 18), (10, 15), (8, 12)),
+}
+# Industry Type on the site -> sector; blank = every other industry (Cement bands)
+MARGIN_GUIDE_INDUSTRIES = (
+	("Mining", "Mining", "Mining"),
+	("Oil & Gas", "Oil & Gas", "Mining"),
+	("Cement", "Cement", "Cement"),
+	("Food & Beverages", "Food & beverage", "Food & beverage"),
+	("Tobbaco", "Food & beverage", "Food & beverage"),
+	("Tobacco", "Food & beverage", "Food & beverage"),
+	("Water", "Water utilities", "Water utilities"),
+	("General Suppliers", "Resellers", "Resellers"),
+	("Resellers", "Resellers", "Resellers"),
+	(None, "Other sectors", "Cement"),
+)
+
+
+def margin_guide_rows():
+	rows = []
+	for industry, sector, bands in MARGIN_GUIDE_INDUSTRIES:
+		if industry and not frappe.db.exists("Industry Type", industry):
+			continue
+		for size, band in zip(MARGIN_GUIDE_SIZES, MARGIN_GUIDE_BANDS[bands], strict=True):
+			rows.append(
+				dict(
+					industry=industry,
+					sector=sector,
+					from_value=size[0],
+					to_value=size[1],
+					low_margin=band[0],
+					high_margin=band[1],
+				)
+			)
+	return rows
 
 
 def seed_labour_rates():

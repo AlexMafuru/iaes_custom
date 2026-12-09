@@ -860,3 +860,76 @@ def award_local_offers(rows: list[dict], offers: list[dict]) -> list[str]:
 		offers[cheapest]["cheapest"] = 1
 		offers[chosen]["awarded"] = 1
 	return warnings
+
+
+# ---------------------------------------------------------------- margin guide
+def short_amount(v: float) -> str:
+	"""5000000 -> '5m', 150000000 -> '150m', 1500000000 -> '1.5bn'."""
+	v = flt(v)
+	if v >= 1e9:
+		return f"{v / 1e9:g}bn"
+	if v >= 1e6:
+		return f"{v / 1e6:g}m"
+	return f"{v:,.0f}"
+
+
+def find_margin_band(rows: list[dict], industry, value: float):
+	"""The Margin Guide row for this customer industry and total selling (TZS).
+	A row for the industry wins over a row with a blank industry (all others)."""
+	value = flt(value)
+
+	def fits(r):
+		lo, hi = flt(r.get("from_value")), flt(r.get("to_value"))
+		return value >= lo and (hi <= 0 or value < hi)
+
+	own = [r for r in rows if industry and r.get("industry") == industry and fits(r)]
+	other = [r for r in rows if not r.get("industry") and fits(r)]
+	found = own or other
+	return found[0] if found else None
+
+
+def markup_pct(margin_pct: float) -> float:
+	m = flt(margin_pct)
+	return 100.0 * m / (100.0 - m) if m < 100 else 0.0
+
+
+def margin_guide(rows, industry, total_sp, gp_pct, sp_a=0.0, fob=0.0, max_price_to_fob=0.0):
+	"""Text for the sheet and the warnings (never errors) for the checks list.
+	Percentages are whole numbers (25 = 25%)."""
+	warnings = []
+	text = ""
+	band = find_margin_band(rows or [], industry, total_sp) if flt(total_sp) > 0 else None
+	if band:
+		lo, hi = flt(band.get("low_margin")), flt(band.get("high_margin"))
+		start, end = flt(band.get("from_value")), flt(band.get("to_value"))
+		size = (
+			f"over {short_amount(start)}"
+			if end <= 0
+			else (
+				f"under {short_amount(end)}"
+				if start <= 0
+				else f"{short_amount(start)} to {short_amount(end)}"
+			)
+		)
+		name = band.get("sector") or band.get("industry") or "Other sectors"
+		text = (
+			f"{name}, {size} TZS: {lo:g}% to {hi:g}% margin on selling price "
+			f"(markup {markup_pct(lo):.0f}% to {markup_pct(hi):.0f}% on cost). This sheet: {flt(gp_pct):.1f}%."
+		)
+		if flt(gp_pct) < lo - 0.05:
+			warnings.append(
+				f"Margin guide: GP {flt(gp_pct):.1f}% is below the {lo:g}% to {hi:g}% band for {name}, {size} - note the reason"
+			)
+		elif flt(gp_pct) > hi + 0.05:
+			warnings.append(
+				f"Margin guide: GP {flt(gp_pct):.1f}% is above the {lo:g}% to {hi:g}% band for {name}, {size} - check the price is competitive"
+			)
+	elif rows and flt(total_sp) > 0:
+		text = "No Margin Guide row fits this industry and value."
+	ratio = flt(sp_a) / flt(fob) if flt(fob) > 0 else 0.0
+	if flt(max_price_to_fob) > 0 and ratio > flt(max_price_to_fob):
+		warnings.append(
+			f"Imported goods sell at {ratio:.1f} times FOB (guide: up to {flt(max_price_to_fob):g}). "
+			"Fixed charges are high for this consignment: combine shipments, use courier or quote ex-stock before changing the margin"
+		)
+	return text, warnings

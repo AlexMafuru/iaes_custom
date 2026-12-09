@@ -54,6 +54,7 @@ class CostingSheet(Document):
 		self.settings = get_settings()
 		self._fx_cache = None
 		self.set_title()
+		self.set_customer_industry()
 		self.set_margin_defaults()
 		self.validate_override_permission()
 		self.set_shipment_defaults()
@@ -131,6 +132,20 @@ class CostingSheet(Document):
 			self.title = (
 				f"{self.customer_name or self.party_name or self.opportunity} - {self.quotation_type}"
 			)
+
+	def set_customer_industry(self):
+		"""Industry of the Opportunity's Customer or Lead, else the Opportunity's own."""
+		industry = None
+		if self.opportunity:
+			opp = frappe.db.get_value(
+				"Opportunity", self.opportunity, ["opportunity_from", "party_name"], as_dict=True
+			)
+			if opp and opp.opportunity_from in ("Customer", "Lead") and opp.party_name:
+				if frappe.get_meta(opp.opportunity_from).has_field("industry"):
+					industry = frappe.db.get_value(opp.opportunity_from, opp.party_name, "industry")
+			if not industry and frappe.get_meta("Opportunity").has_field("industry"):
+				industry = frappe.db.get_value("Opportunity", self.opportunity, "industry")
+		self.customer_industry = industry or None
 
 	def set_margin_defaults(self, force=False):
 		s = get_settings()
@@ -598,7 +613,26 @@ class CostingSheet(Document):
 			g.amount = v["total_sp"] if v else 0
 			g.cost = v["total_cost"] if v else 0
 
+		self.set_margin_guide(checks)
 		self.store_checks(checks)
+
+	def set_margin_guide(self, checks):
+		"""Suggested margin band from Costing Settings > Margin Guide. Warnings only."""
+		s = self.settings
+		rows = [r.as_dict() for r in (s.get("margin_guide") or [])]
+		fob = sum(flt(sh.fob) for sh in self.shipments)
+		text, warnings = engine.margin_guide(
+			rows,
+			self.customer_industry,
+			self.total_selling,
+			self.gp_pct,
+			sp_a=self.sp_a,
+			fob=fob,
+			max_price_to_fob=flt(s.get("max_price_to_fob")),
+		)
+		self.margin_guide = text
+		for msg in warnings:
+			checks.append(dict(level=engine.WARNING, table="", idx=None, message=msg))
 
 	def add_document_checks(self, checks):
 		s = self.settings
