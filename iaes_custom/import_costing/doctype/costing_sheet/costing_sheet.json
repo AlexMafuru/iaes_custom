@@ -37,6 +37,10 @@
   "margin_e",
   "min_margin_e",
   "contingency_pct",
+  "sb_margin_guide",
+  "customer_industry",
+  "cb_mg",
+  "margin_guide",
   "tab_a",
   "sb_a_items",
   "imported_items",
@@ -316,6 +320,31 @@
    "fieldtype": "Percent",
    "label": "Site Contingency %",
    "depends_on": "eval:doc.quotation_type!='Supply only'"
+  },
+  {
+   "fieldname": "sb_margin_guide",
+   "fieldtype": "Section Break",
+   "label": "Margin Guide"
+  },
+  {
+   "fieldname": "customer_industry",
+   "fieldtype": "Link",
+   "label": "Customer Industry",
+   "options": "Industry Type",
+   "read_only": 1,
+   "no_copy": 0,
+   "description": "From the Customer (or the Opportunity) on Save."
+  },
+  {
+   "fieldname": "cb_mg",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "margin_guide",
+   "fieldtype": "Small Text",
+   "label": "Suggested Margin",
+   "read_only": 1,
+   "description": "From Costing Settings > Margins > Margin Guide, for this industry and total selling. A guide only: adjust to the situation."
   },
   {
    "fieldname": "tab_a",
@@ -701,7 +730,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-02 19:30:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",

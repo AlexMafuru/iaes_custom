@@ -39,6 +39,9 @@
   "min_margin_site",
   "margin_other",
   "min_margin_other",
+  "sb_margin_guide",
+  "margin_guide",
+  "max_price_to_fob",
   "sb_approve",
   "approver_role",
   "tab_freight",
@@ -267,6 +270,25 @@
    "default": "0"
   },
   {
+   "fieldname": "sb_margin_guide",
+   "fieldtype": "Section Break",
+   "label": "Margin Guide",
+   "description": "Suggested margin on selling price by customer industry and job size. Each Costing Sheet shows its band on the Details tab and warns (does not block) when the GP % is outside it. Sales can still set any margin."
+  },
+  {
+   "fieldname": "margin_guide",
+   "fieldtype": "Table",
+   "label": "Margin Guide",
+   "options": "Costing Margin Guide"
+  },
+  {
+   "fieldname": "max_price_to_fob",
+   "fieldtype": "Float",
+   "label": "Warn when imported selling price is more than x FOB",
+   "precision": "2",
+   "description": "Warning on the Costing Sheet when section A selling is more than this many times the FOB, usually fixed charges on a small consignment. 0 = off."
+  },
+  {
    "fieldname": "sb_approve",
    "fieldtype": "Section Break",
    "label": "Approval"
@@ -385,7 +407,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 22:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Settings",
