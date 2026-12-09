@@ -1250,12 +1250,22 @@ def buildup_basis(doc):
 		duty = pct_of("duty", "cif", of_cif)
 
 	margins = sorted({round(flt(r.margin_used), 4) for r in doc.imported_items if flt(r.total_sp) > 0})
-	on_sp = _("{0} of selling price")
+
+	# margin is on the selling price; show the markup on cost beside it
+	# (40% of selling price = 66.7% on cost)
+	def markup(m):
+		return "{}%".format(f"{engine.markup_pct(m):.1f}".rstrip("0").rstrip("."))
+
 	if len(margins) == 1:
-		margin = on_sp.format(_pct_text(margins[0] / PCT))
+		margin = _("{0} of selling price (= {1} markup on cost)").format(
+			_pct_text(margins[0] / PCT), markup(margins[0])
+		)
 	elif margins:
-		margin = _("Mixed: {0} to {1} of selling price").format(
-			_pct_text(margins[0] / PCT), _pct_text(margins[-1] / PCT)
+		margin = _("Mixed: {0} to {1} of selling price (= {2} to {3} markup on cost)").format(
+			_pct_text(margins[0] / PCT),
+			_pct_text(margins[-1] / PCT),
+			markup(margins[0]),
+			markup(margins[-1]),
 		)
 	else:
 		margin = ""
