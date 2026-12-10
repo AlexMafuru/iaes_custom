@@ -272,6 +272,8 @@ doctype_js = {
     "Opportunity": "public/js/opportunity_costing_button.js",
     # Import Costing: refresh a draft Quotation from its Costing Sheet
     "Quotation": "public/js/quotation_costing.js",
+    # Import Costing: no default VAT row on a new Supplier Quotation
+    "Supplier Quotation": "public/js/supplier_quotation_no_default_vat.js",
 }
 
 
