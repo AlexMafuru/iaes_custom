@@ -73,6 +73,9 @@ is in the company currency (TZS). *Imported* on the Supplier forces section A.
   Amounts are shared over the priced rows by goods value (qty x unit cost); each row's *Unit Cost incl.
   Transport / Other* is what the margin is applied to. Blank on older sheets, so their totals do not change.
   The Summary shows a B. Local goods build-up (goods price, transport, other, cost, margin, selling).
+- Sections C to E also get a build-up on the Summary: one line per labour role, site cost type
+  (plus contingency) or other-cost description, with the qty x days x rate behind it, then cost,
+  margin and selling price. Display only, read from the saved rows; totals do not change.
 
 ## Freight
 

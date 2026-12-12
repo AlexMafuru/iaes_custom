@@ -1291,7 +1291,12 @@ def buildup_basis(doc):
 def _margin_basis(rows):
 	"""Margin text for the build-up: the margin on selling price with the markup on
 	cost beside it (40% of selling price = 66.7% on cost), or the range when rows differ."""
-	margins = sorted({round(flt(r.margin_used), 4) for r in rows if flt(r.total_sp) > 0})
+	return _margin_text({round(flt(r.margin_used), 4) for r in rows if flt(r.total_sp) > 0})
+
+
+def _margin_text(margins):
+	"""Margin text from a set of margins in percent (see _margin_basis)."""
+	margins = sorted(margins)
 
 	def markup(m):
 		return "{}%".format(f"{engine.markup_pct(m):.1f}".rstrip("0").rstrip("."))
@@ -1350,6 +1355,136 @@ def local_buildup_basis(doc):
 	}
 
 
+SECTION_TITLES = {
+	"c": "C. Labour",
+	"d": "D. Site and installation",
+	"e": "E. Other costs",
+}
+SECTION_SHORT = {"c": "labour", "d": "site and installation", "e": "other costs"}
+
+
+def _num(v):
+	"""A plain number for the Basis column: 850000 -> '850,000', 2.5 -> '2.5'."""
+	return f"{flt(v):,.2f}".rstrip("0").rstrip(".")
+
+
+def _formula(parts, sets_mult):
+	"""'2 people x 5 days x 850,000', with 'x N sets' when the row is per set."""
+	text = " x ".join(parts)
+	if sets_mult and sets_mult != 1:
+		text += " x " + _("{0} sets").format(_num(sets_mult))
+	return text
+
+
+def _row_lines_basis(formulas):
+	"""Basis for one build-up line made of several rows: the formula of each row,
+	or just the number of rows when there are too many to read."""
+	seen = []
+	for f in formulas:
+		if f and f not in seen:
+			seen.append(f)
+	if len(seen) <= 3:
+		return " + ".join(seen)
+	return _("{0} lines").format(len(formulas))
+
+
+def _section_margin_basis(doc, sec, rows):
+	"""Margin text for sections C to E: the section margin, or a Selling Group's
+	own margin for the rows in that group (as the engine applies it)."""
+	group_margin = {g.group_name: flt(g.margin) for g in doc.selling_groups if g.group_name and flt(g.margin)}
+	section = flt(doc.get("margin_" + sec))
+	margins = {
+		round(group_margin.get(r.selling_group or "", section), 4) for r in rows if flt(r.get("total_cost"))
+	}
+	if flt(doc.get("cost_" + sec)) and not margins:
+		margins = {round(section, 4)}  # only the site contingency is costed
+	return _margin_text(margins)
+
+
+def section_buildup(doc, sec):
+	"""Build-up for section C (labour), D (site) or E (other costs): one line per
+	labour role, site cost type or other-cost description, then cost, margin and
+	selling price. Read from the saved rows and section totals, so totals match
+	the sheet (a per-set row counts once per set). Returns (steps, basis) like
+	buildup_steps / buildup_basis."""
+	sets = flt(doc.sets) or 1.0
+	cost = flt(doc.get("cost_" + sec))
+	selling = flt(doc.get("sp_" + sec))
+	short = _(SECTION_SHORT[sec])
+	lines, order = {}, []  # label -> [amount, [formula, ...]]
+
+	def add(label, amount, formula):
+		if label not in lines:
+			lines[label] = [0.0, []]
+			order.append(label)
+		lines[label][0] += amount
+		lines[label][1].append(formula)
+
+	if sec == "c":
+		rows = list(doc.labour_items)
+		for r in rows:
+			mult = sets if r.per_set else 1.0
+			label = r.labour_rate or r.description or _("Labour")
+			add(
+				label,
+				flt(r.total_cost),
+				_formula(
+					[
+						(_("1 person") if flt(r.people) == 1 else _("{0} people").format(_num(r.people))),
+						_("{0} days").format(_num(r.days)),
+						_num(r.day_rate),
+					],
+					mult,
+				),
+			)
+	elif sec == "d":
+		rows = list(doc.site_items)
+		for r in rows:
+			mult = sets if r.per_set else 1.0
+			parts = [_num(r.qty)]
+			if flt(r.days) and flt(r.days) != 1:
+				parts.append(_("{0} days").format(_num(r.days)))
+			parts.append(_num(r.rate))
+			add(r.cost_type or r.description or _("Site cost"), flt(r.total_cost), _formula(parts, mult))
+	else:
+		rows = list(doc.other_items)
+		for r in rows:
+			mult = sets if r.per_set else 1.0
+			add(
+				r.description or _("Other cost"),
+				flt(r.total_cost),
+				_formula([_num(r.qty), _num(r.rate)], mult),
+			)
+
+	reserved = {
+		_("Total cost ({0})").format(short),
+		_("Margin ({0})").format(short),
+		_("Selling price ({0}, excl. VAT)").format(short),
+		_("Contingency"),
+	}
+	steps, basis = [], {}
+	for label in order:
+		amount, formulas = lines[label]
+		shown = label if label not in reserved and label not in basis else f"{label} ({sec.upper()})"
+		steps.append((shown, amount, False, False))
+		basis[shown] = _row_lines_basis([f for f in formulas])
+	if sec == "d":
+		# the contingency is not a row: it is whatever the section total holds beyond the rows
+		contingency = cost - sum(flt(r.total_cost) for r in rows)
+		if abs(contingency) >= 0.005:
+			steps.append((_("Contingency"), contingency, False, False))
+			basis[_("Contingency")] = _("{0} of site costs").format(
+				_pct_text(flt(doc.get("contingency_pct")) / PCT)
+			)
+	steps += [
+		(_("Total cost ({0})").format(short), cost, True, True),
+		(_("Margin ({0})").format(short), selling - cost if selling else 0.0, False, True),
+		(_("Selling price ({0}, excl. VAT)").format(short), selling, True, True),
+	]
+	basis[_("Margin ({0})").format(short)] = _section_margin_basis(doc, sec, rows)
+	return steps, basis
+
+
 def buildup_quotation_currency(doc):
 	"""(currency, rate) to show next to the company currency on the Summary, or
 	(None, 0) when the Quotation Currency is blank, the company currency, or has no
@@ -1369,10 +1504,13 @@ def buildup_quotation_currency(doc):
 	return cur, rate
 
 
-def _buildup_table(doc, title, steps, basis, base_label):
+def _buildup_table(doc, title, steps, basis, base_label, base=None):
 	"""One build-up table: a running total down the steps, in the company currency
-	and, when set, the Quotation Currency, with each step as a % of the first one."""
-	base = steps[0][1]
+	and, when set, the Quotation Currency, with each step as a % of the first one
+	(or of ``base`` when given)."""
+	first = None
+	if base is None:
+		base, first = steps[0][1], steps[0][0]
 	cc = doc.company_currency()
 	qc, qrate = buildup_quotation_currency(doc)
 
@@ -1398,7 +1536,7 @@ def _buildup_table(doc, title, steps, basis, base_label):
 		rows.append(
 			"<tr{}><td>{}</td><td>{}</td>{}</tr>".format(
 				style,
-				escape_html(("= " if subtotal else "+ ") + label if label != steps[0][0] else label),
+				escape_html(("= " if subtotal else "+ ") + label if label != first else label),
 				"" if subtotal else escape_html(basis.get(label, "")),
 				"".join('<td class="text-right">{}</td>'.format(c) for c in cells),
 			)
@@ -1423,11 +1561,13 @@ def _buildup_table(doc, title, steps, basis, base_label):
 def render_buildup(doc):
 	has_a = any(flt(sh.fob) > 0 for sh in doc.shipments)
 	has_b = bool(flt(doc.cost_b) or flt(doc.sp_b))
-	if not has_a and not has_b:
+	more = [sec for sec in "cde" if flt(doc.get("cost_" + sec)) or flt(doc.get("sp_" + sec))]
+	titled = (has_a + has_b + len(more)) > 1
+	if not has_a and not has_b and not more:
 		return '<div class="text-muted">{}</div>'.format(
 			_(
-				"No imported or local goods costed yet. The build-up shows after the sheet is saved with"
-				" priced supplier offers or Local Goods rows."
+				"Nothing costed yet. The build-up shows after the sheet is saved with priced supplier"
+				" offers, Local Goods rows, labour, site or other costs."
 			)
 		)
 	cc = doc.company_currency()
@@ -1444,7 +1584,7 @@ def render_buildup(doc):
 		parts.append(
 			_buildup_table(
 				doc,
-				_("A. Imported goods") if has_b else "",
+				_("A. Imported goods") if titled else "",
 				buildup_steps(doc),
 				buildup_basis(doc),
 				_("% of FOB"),
@@ -1468,7 +1608,7 @@ def render_buildup(doc):
 		parts.append(
 			_buildup_table(
 				doc,
-				_("B. Local goods") if has_a else "",
+				_("B. Local goods") if titled else "",
 				local_buildup_steps(doc),
 				local_buildup_basis(doc),
 				_("% of goods price"),
@@ -1483,10 +1623,39 @@ def render_buildup(doc):
 				)
 			)
 		)
-	if any(flt(doc.get("cost_" + s)) for s in "cde"):
+	notes = {
+		"c": _(
+			"One line per labour role: people x days x day rate on the C. Labour tab (x sets for Per Set"
+			" rows); margin on the Details tab or the row's Selling Group."
+		),
+		"d": _(
+			"One line per cost type: qty x days x rate on the D. Site Costs tab (x sets for Per Set rows);"
+			" contingency % and margin on the Details tab, or the row's Selling Group margin."
+		),
+		"e": _(
+			"One line per description: qty x rate on the E. Other Costs tab (x sets for Per Set rows);"
+			" margin on the Details tab or the row's Selling Group."
+		),
+	}
+	for sec in more:
+		steps, basis = section_buildup(doc, sec)
 		parts.append(
-			'<div class="text-muted small">{}</div>'.format(
-				_("Labour, site and other costs (sections C to E) are added in the totals below.")
+			_buildup_table(
+				doc,
+				_(SECTION_TITLES[sec]) if titled else "",
+				steps,
+				basis,
+				_("% of cost"),
+				base=flt(doc.get("cost_" + sec)),
+			)
+		)
+		parts.append(
+			'<div class="text-muted small">{} {}</div>'.format(
+				notes[sec],
+				_(
+					"Selling prices are rounded up to the next 100 per Selling Group, so the margin line can"
+					" differ slightly from the % shown."
+				),
 			)
 		)
 	parts.append(render_totals_qc(doc))
