@@ -68,6 +68,11 @@ is in the company currency (TZS). *Imported* on the Supplier forces section A.
   Supplier*; *Awarded Supplier*, *Cheapest Supplier*, *Lowest Offer* and *Supplier Quotation* show the result.
   Rows with no offer keep the unit cost typed on them, so older sheets do not change.
 - Pressing Get on a sheet where an earlier Get put a local quotation into A moves it to B.
+- **Local transport and other costs**: *Local Transport* and *Other / General* at the top of the B. Local Goods
+  tab, each a typed amount for the whole job or a % of the local goods price (a typed amount replaces the %).
+  Amounts are shared over the priced rows by goods value (qty x unit cost); each row's *Unit Cost incl.
+  Transport / Other* is what the margin is applied to. Blank on older sheets, so their totals do not change.
+  The Summary shows a B. Local goods build-up (goods price, transport, other, cost, margin, selling).
 
 ## Freight
 

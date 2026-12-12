@@ -508,6 +508,12 @@ class CostingSheet(Document):
 			offers=offers,
 			imported_items=imported,
 			local_items=local,
+			local_costs=dict(
+				transport_amount=flt(self.get("local_transport_amount")),
+				transport_pct=flt(self.get("local_transport_pct")) / PCT,
+				other_amount=flt(self.get("local_other_amount")),
+				other_pct=flt(self.get("local_other_pct")) / PCT,
+			),
 			labour_items=labour,
 			site_items=site,
 			other_items=other,
@@ -572,7 +578,12 @@ class CostingSheet(Document):
 			sh.landed_all = flt(b.get("landed"))
 
 		# ---- B to E
+		lc = res.get("local_costs") or {}
+		self.local_goods_total = flt(lc.get("goods"))
+		self.local_transport_total = flt(lc.get("transport"))
+		self.local_other_total = flt(lc.get("other"))
 		for row, d in zip(self.local_items, data["local_items"], strict=True):
+			row.loaded_unit_cost = flt(d.get("loaded_unit_cost", d.get("unit_cost")))
 			row.margin_used = flt(d.get("margin_used")) * PCT
 			for f in ("unit_sp", "cost_per_set", "sp_per_set", "total_cost", "total_sp"):
 				row.set(f, d.get(f, 0))
@@ -1249,26 +1260,7 @@ def buildup_basis(doc):
 	else:
 		duty = pct_of("duty", "cif", of_cif)
 
-	margins = sorted({round(flt(r.margin_used), 4) for r in doc.imported_items if flt(r.total_sp) > 0})
-
-	# margin is on the selling price; show the markup on cost beside it
-	# (40% of selling price = 66.7% on cost)
-	def markup(m):
-		return "{}%".format(f"{engine.markup_pct(m):.1f}".rstrip("0").rstrip("."))
-
-	if len(margins) == 1:
-		margin = _("{0} of selling price (= {1} markup on cost)").format(
-			_pct_text(margins[0] / PCT), markup(margins[0])
-		)
-	elif margins:
-		margin = _("Mixed: {0} to {1} of selling price (= {2} to {3} markup on cost)").format(
-			_pct_text(margins[0] / PCT),
-			_pct_text(margins[-1] / PCT),
-			markup(margins[0]),
-			markup(margins[-1]),
-		)
-	else:
-		margin = ""
+	margin = _margin_basis(doc.imported_items)
 
 	return {
 		_("FOB (supplier price in TZS)"): fob,
@@ -1296,6 +1288,68 @@ def buildup_basis(doc):
 	}
 
 
+def _margin_basis(rows):
+	"""Margin text for the build-up: the margin on selling price with the markup on
+	cost beside it (40% of selling price = 66.7% on cost), or the range when rows differ."""
+	margins = sorted({round(flt(r.margin_used), 4) for r in rows if flt(r.total_sp) > 0})
+
+	def markup(m):
+		return "{}%".format(f"{engine.markup_pct(m):.1f}".rstrip("0").rstrip("."))
+
+	if len(margins) == 1:
+		return _("{0} of selling price (= {1} markup on cost)").format(
+			_pct_text(margins[0] / PCT), markup(margins[0])
+		)
+	if margins:
+		return _("Mixed: {0} to {1} of selling price (= {2} to {3} markup on cost)").format(
+			_pct_text(margins[0] / PCT),
+			_pct_text(margins[-1] / PCT),
+			markup(margins[0]),
+			markup(margins[-1]),
+		)
+	return ""
+
+
+def local_buildup_steps(doc):
+	"""Local goods (section B) build-up: goods price, local transport, other /
+	general, cost, margin, selling. Read from the saved totals. Returns
+	(label, amount, is_subtotal, always_show) like buildup_steps."""
+	transport = flt(doc.get("local_transport_total"))
+	other = flt(doc.get("local_other_total"))
+	cost = flt(doc.cost_b)
+	goods = flt(doc.get("local_goods_total"))
+	if not goods and cost:
+		# saved before these fields existed
+		goods = cost - transport - other
+	selling = flt(doc.sp_b)
+	return [
+		(_("Local goods price"), goods, False, True),
+		(_("Local transport (local goods)"), transport, False, True),
+		(_("Other / general (local goods)"), other, False, True),
+		(_("Local goods cost"), cost, True, True),
+		(_("Margin (local goods)"), selling - cost if selling else 0.0, False, True),
+		(_("Selling price (local goods, excl. VAT)"), selling, True, True),
+	]
+
+
+def local_buildup_basis(doc):
+	"""Basis text for the local goods build-up lines."""
+
+	def typed_or_pct(amount_field, pct_field):
+		if flt(doc.get(amount_field)):
+			return _("Fixed")
+		if flt(doc.get(pct_field)):
+			return _("{0} of goods price").format(_pct_text(flt(doc.get(pct_field)) / PCT))
+		return _("Not entered")
+
+	return {
+		_("Local goods price"): _("Local supplier offer or typed unit cost"),
+		_("Local transport (local goods)"): typed_or_pct("local_transport_amount", "local_transport_pct"),
+		_("Other / general (local goods)"): typed_or_pct("local_other_amount", "local_other_pct"),
+		_("Margin (local goods)"): _margin_basis(doc.local_items),
+	}
+
+
 def buildup_quotation_currency(doc):
 	"""(currency, rate) to show next to the company currency on the Summary, or
 	(None, 0) when the Quotation Currency is blank, the company currency, or has no
@@ -1315,16 +1369,10 @@ def buildup_quotation_currency(doc):
 	return cur, rate
 
 
-def render_buildup(doc):
-	if not any(flt(sh.fob) > 0 for sh in doc.shipments):
-		return '<div class="text-muted">{}</div>'.format(
-			_(
-				"No imported goods costed yet. The build-up shows after the sheet is saved with priced supplier offers."
-			)
-		)
-	steps = buildup_steps(doc)
-	basis = buildup_basis(doc)
-	fob = steps[0][1]
+def _buildup_table(doc, title, steps, basis, base_label):
+	"""One build-up table: a running total down the steps, in the company currency
+	and, when set, the Quotation Currency, with each step as a % of the first one."""
+	base = steps[0][1]
 	cc = doc.company_currency()
 	qc, qrate = buildup_quotation_currency(doc)
 
@@ -1341,7 +1389,7 @@ def render_buildup(doc):
 		if not subtotal:
 			running += amount
 		value = amount if subtotal else running
-		pct = f"{value / fob * 100:.1f}%" if fob else ""
+		pct = f"{value / base * 100:.1f}%" if base else ""
 		style = ' style="font-weight:600;background:var(--subtle-fg)"' if subtotal else ""
 		cells = ["" if subtotal else money(amount), money(value)]
 		if qc:
@@ -1358,10 +1406,32 @@ def render_buildup(doc):
 	heads = [_("Amount ({0})").format(cc), _("Running total ({0})").format(cc)]
 	if qc:
 		heads += [_("Amount ({0})").format(qc), _("Running total ({0})").format(qc)]
-	heads.append(_("% of FOB"))
+	heads.append(base_label)
 	head = "<tr><th>{}</th><th>{}</th>{}</tr>".format(
 		_("Step"), _("Basis (Fixed or %)"), "".join("<th class='text-right'>{}</th>".format(h) for h in heads)
 	)
+	caption = ""
+	if title:
+		caption = '<div style="font-weight:600;margin-top:12px;margin-bottom:6px">{}</div>'.format(
+			escape_html(title)
+		)
+	return '{}<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>'.format(
+		caption, head, "".join(rows)
+	)
+
+
+def render_buildup(doc):
+	has_a = any(flt(sh.fob) > 0 for sh in doc.shipments)
+	has_b = bool(flt(doc.cost_b) or flt(doc.sp_b))
+	if not has_a and not has_b:
+		return '<div class="text-muted">{}</div>'.format(
+			_(
+				"No imported or local goods costed yet. The build-up shows after the sheet is saved with"
+				" priced supplier offers or Local Goods rows."
+			)
+		)
+	cc = doc.company_currency()
+	qc, qrate = buildup_quotation_currency(doc)
 	rate_line = ""
 	if qc:
 		rate_line = '<div class="text-muted small" style="margin-bottom:6px">{}</div>'.format(
@@ -1369,28 +1439,58 @@ def render_buildup(doc):
 				qc, frappe.format_value(qrate, {"fieldtype": "Float"}), cc
 			)
 		)
-	note = ""
-	if any(flt(doc.get("cost_" + s)) for s in "bcde"):
-		note = '<div class="text-muted small">{}</div>'.format(
-			_("Local goods, labour, site and other costs (sections B to E) are added in the totals below.")
+	parts = [rate_line]
+	if has_a:
+		parts.append(
+			_buildup_table(
+				doc,
+				_("A. Imported goods") if has_b else "",
+				buildup_steps(doc),
+				buildup_basis(doc),
+				_("% of FOB"),
+			)
 		)
-	hint = '<div class="text-muted small">{}</div>'.format(
-		_(
-			"These figures are calculated and cannot be typed here. To change them: supplier price on the"
-			" Offers grid; discount, freight, TBS, port charges, DHL fee, Swissport / port handling, local"
-			" transport and storage on the Shipments grid; a fixed Clearing / Agency Amount in the shipment"
-			" row, which replaces the clearing % (open a shipment row and untick"
-			' "Use Costing Settings Rates" to change insurance, inspection, clearing and transport %);'
-			" duty on the HS code or Duty % Override on the offer; RDL and CPF in Costing Settings;"
-			" margin on the Details tab. Then click Recalculate. The Basis column shows whether a line is a"
-			" typed (Fixed) amount or a percentage, and of what; Mixed means suppliers or items differ."
+		parts.append(
+			'<div class="text-muted small">{}</div>'.format(
+				_(
+					"These figures are calculated and cannot be typed here. To change them: supplier price on the"
+					" Offers grid; discount, freight, TBS, port charges, DHL fee, Swissport / port handling, local"
+					" transport and storage on the Shipments grid; a fixed Clearing / Agency Amount in the shipment"
+					" row, which replaces the clearing % (open a shipment row and untick"
+					' "Use Costing Settings Rates" to change insurance, inspection, clearing and transport %);'
+					" duty on the HS code or Duty % Override on the offer; RDL and CPF in Costing Settings;"
+					" margin on the Details tab. Then click Recalculate. The Basis column shows whether a line is a"
+					" typed (Fixed) amount or a percentage, and of what; Mixed means suppliers or items differ."
+				)
+			)
 		)
-	)
-	return (
-		'{}<table class="table table-bordered table-sm"><thead>{}</thead><tbody>{}</tbody></table>{}{}{}'.format(
-			rate_line, head, "".join(rows), note, hint, render_totals_qc(doc)
+	if has_b:
+		parts.append(
+			_buildup_table(
+				doc,
+				_("B. Local goods") if has_a else "",
+				local_buildup_steps(doc),
+				local_buildup_basis(doc),
+				_("% of goods price"),
+			)
 		)
-	)
+		parts.append(
+			'<div class="text-muted small">{}</div>'.format(
+				_(
+					"Local goods price from the Local Goods rows (local supplier offers or typed unit cost);"
+					" Local Transport and Other / General on the B. Local Goods tab, as an amount for the job or"
+					" a % of the goods price; margin on the Details tab, a Selling Group or the row."
+				)
+			)
+		)
+	if any(flt(doc.get("cost_" + s)) for s in "cde"):
+		parts.append(
+			'<div class="text-muted small">{}</div>'.format(
+				_("Labour, site and other costs (sections C to E) are added in the totals below.")
+			)
+		)
+	parts.append(render_totals_qc(doc))
+	return "".join(parts)
 
 
 def render_totals_qc(doc):

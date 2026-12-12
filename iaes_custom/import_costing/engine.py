@@ -670,6 +670,7 @@ def calculate(data: dict, settings: dict) -> dict:
 
 	data keys: quotation_type, sets, rates, hs_register, shipments, offers,
 	imported_items, local_items, labour_items, site_items, other_items,
+	local_costs {transport_amount, transport_pct, other_amount, other_pct},
 	margins {A: (target, min), ...}, group_margins {group: margin},
 	contingency_pct. Requested items may carry freight_method / freight_value.
 	settings keys: dhl_table, dhl_switch_weight, block_freight_estimate
@@ -701,9 +702,19 @@ def calculate(data: dict, settings: dict) -> dict:
 		for r in data.get("local_items") or []:
 			if flt(r.get("unit_cost")) <= 0 and (r.get("description") or r.get("item_code")):
 				checks.append(_chk(ERROR, "local_items", r, "No price"))
-		_line_selling(
-			"B", data.get("local_items") or [], *mg("B"), sets, checks, "local_items", group_margins
+		result["local_costs"] = local_costs(
+			data.get("local_items") or [], data.get("local_costs") or {}, sets
 		)
+		# margin is applied on the goods price plus its share of transport and other costs
+		local_rows = data.get("local_items") or []
+		for r in local_rows:
+			r["_goods_unit_cost"] = flt(r.get("unit_cost"))
+			r["unit_cost"] = flt(r.get("loaded_unit_cost"))
+		_line_selling("B", local_rows, *mg("B"), sets, checks, "local_items", group_margins)
+		for r in local_rows:
+			r["unit_cost"] = r.pop("_goods_unit_cost")
+	else:
+		result["local_costs"] = dict(goods=0.0, transport=0.0, other=0.0)
 
 	# C, D, E
 	for r in data.get("labour_items") or []:
@@ -773,6 +784,38 @@ def calculate(data: dict, settings: dict) -> dict:
 	)
 	result["groups"] = _group_totals(data, buckets, sets, enabled)
 	return result
+
+
+def local_costs(rows: list[dict], costs: dict, sets: float) -> dict:
+	"""Local transport and other / general costs for section B (local goods).
+
+	costs = {transport_amount, transport_pct, other_amount, other_pct}; the
+	percents are fractions of the goods price. Each is for the whole job: a typed
+	amount replaces the percent and is shared over the priced rows by goods value
+	(qty x unit cost); a percent is applied to each row's goods value. Writes
+	``loaded_unit_cost`` (goods price + its share of both costs, per unit) on every
+	row and returns the job totals {goods, transport, other}. With all four blank
+	the loaded cost is the goods price, so older sheets keep their totals."""
+	sets = flt(sets) or 1.0
+	goods = {}
+	for i, r in enumerate(rows):
+		qty = flt(r.get("qty_per_set")) * sets
+		unit = flt(r.get("unit_cost"))
+		goods[i] = unit * qty if unit > 0 and qty > 0 else 0.0
+	total = sum(goods.values())
+	out = dict(goods=total, transport=0.0, other=0.0)
+	for i, r in enumerate(rows):
+		share = goods[i] / total if total else 0.0
+		extra = 0.0
+		for key in ("transport", "other"):
+			amount = flt(costs.get(key + "_amount"))
+			pct = flt(costs.get(key + "_pct"))
+			part = amount * share if amount else goods[i] * pct
+			out[key] += part
+			extra += part
+		qty = flt(r.get("qty_per_set")) * sets
+		r["loaded_unit_cost"] = flt(r.get("unit_cost")) + (extra / qty if qty else 0.0)
+	return out
 
 
 def _group_totals(data, buckets, sets, enabled):
