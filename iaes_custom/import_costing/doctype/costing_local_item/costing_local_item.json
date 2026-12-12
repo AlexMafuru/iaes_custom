@@ -19,6 +19,7 @@
   "supplier_quotation",
   "cb_lo",
   "margin_override",
+  "loaded_unit_cost",
   "margin_used",
   "unit_sp",
   "cost_per_set",
@@ -128,6 +129,14 @@
    "columns": 1
   },
   {
+   "fieldname": "loaded_unit_cost",
+   "fieldtype": "Currency",
+   "label": "Unit Cost incl. Transport / Other (TZS)",
+   "options": "TZS",
+   "read_only": 1,
+   "description": "Unit cost plus this row's share of Local Transport and Other / General (B. Local Goods tab). Margin is applied on this."
+  },
+  {
    "fieldname": "margin_used",
    "fieldtype": "Percent",
    "label": "Margin Used %",
@@ -175,7 +184,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Local Item",

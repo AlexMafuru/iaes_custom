@@ -50,6 +50,17 @@
   "sb_a_offers",
   "offers",
   "tab_b",
+  "sb_b_costs",
+  "local_transport_amount",
+  "local_transport_pct",
+  "cb_b_costs1",
+  "local_other_amount",
+  "local_other_pct",
+  "cb_b_costs2",
+  "local_goods_total",
+  "local_transport_total",
+  "local_other_total",
+  "sb_b_items",
   "local_items",
   "sb_b_offers",
   "local_offers",
@@ -400,6 +411,72 @@
    "label": "B. Local Goods"
   },
   {
+   "fieldname": "sb_b_costs",
+   "fieldtype": "Section Break",
+   "label": "Local transport and other costs",
+   "description": "Costs of local purchases for the whole job, added to the local goods cost before margin. Type an amount, or a % of the local goods price; a typed amount replaces the %. Shared over the Local Goods rows by goods value (qty x unit cost). Leave blank when the supplier price already includes delivery."
+  },
+  {
+   "fieldname": "local_transport_amount",
+   "fieldtype": "Currency",
+   "label": "Local Transport Amount",
+   "options": "TZS",
+   "description": "Delivery of local goods to site / client, whole job."
+  },
+  {
+   "fieldname": "local_transport_pct",
+   "fieldtype": "Percent",
+   "label": "Local Transport %",
+   "description": "% of the local goods price. Used only when no amount is typed."
+  },
+  {
+   "fieldname": "cb_b_costs1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "local_other_amount",
+   "fieldtype": "Currency",
+   "label": "Other / General Amount",
+   "options": "TZS",
+   "description": "Loading, handling, permits, small sundries, whole job."
+  },
+  {
+   "fieldname": "local_other_pct",
+   "fieldtype": "Percent",
+   "label": "Other / General %",
+   "description": "% of the local goods price. Used only when no amount is typed."
+  },
+  {
+   "fieldname": "cb_b_costs2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "local_goods_total",
+   "fieldtype": "Currency",
+   "label": "Local Goods Price (job)",
+   "options": "TZS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "local_transport_total",
+   "fieldtype": "Currency",
+   "label": "Local Transport (job)",
+   "options": "TZS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "local_other_total",
+   "fieldtype": "Currency",
+   "label": "Other / General (job)",
+   "options": "TZS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_b_items",
+   "fieldtype": "Section Break",
+   "label": "Local goods"
+  },
+  {
    "fieldname": "local_items",
    "fieldtype": "Table",
    "label": "Local Goods",
@@ -730,7 +807,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Import Costing",
  "name": "Costing Sheet",
