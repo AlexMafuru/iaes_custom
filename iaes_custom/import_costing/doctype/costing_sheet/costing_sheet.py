@@ -1818,6 +1818,23 @@ def _apply_currency(cs, currency):
 		cs.save()
 
 
+def set_company_letter_head(q, force=False):
+	"""Print the Quotation on its company's Default Letter Head. Left alone, a new
+	Quotation gets the site-wide default Letter Head, which belongs to IAES, so a
+	Fadoir quotation printed with the IAES name, TIN and VRN. On a refresh
+	(``force`` False) a letter head someone picked by hand is kept; only a blank
+	one or the site default is replaced. Returns True when it changed."""
+	lh = frappe.get_cached_value("Company", q.company, "default_letter_head") if q.company else None
+	if not lh or q.get("letter_head") == lh:
+		return False
+	if not force and q.get("letter_head"):
+		site_default = frappe.db.get_value("Letter Head", {"is_default": 1}, "name")
+		if q.letter_head != site_default:
+			return False
+	q.letter_head = lh
+	return True
+
+
 def _link_sheet(cs, qname, mode):
 	cs.db_set({"quotation": qname, "quotation_layout": mode, "status": "Quoted"})
 
@@ -1851,6 +1868,7 @@ def make_quotation(source_name, mode="Grouped", currency=None):
 	q.costing_sheet = cs.name
 	copy_opportunity_details(opp, q)
 	fill_quotation_items(cs, q, mode, rate)
+	set_company_letter_head(q, force=True)
 	q.insert()
 	_link_sheet(cs, q.name, mode)
 	return q.name
@@ -1885,10 +1903,13 @@ def refresh_quotation(cs, mode=None):
 		filled = copy_opportunity_details(frappe.get_doc("Opportunity", cs.opportunity), q)
 	q.costing_sheet = cs.name
 	q.ignore_pricing_rule = 1
+	lh_changed = set_company_letter_head(q)
 	q.save()
 	note = _("Lines refreshed from Costing Sheet {0} ({1} layout).").format(cs.name, mode)
 	if filled:
 		note += " " + _("Filled from Opportunity {0}: {1}.").format(cs.opportunity, ", ".join(filled))
+	if lh_changed:
+		note += " " + _("Letter Head set to {0}, the company's default.").format(q.letter_head)
 	q.add_comment("Info", note)
 	_link_sheet(cs, q.name, mode)
 	return q.name
