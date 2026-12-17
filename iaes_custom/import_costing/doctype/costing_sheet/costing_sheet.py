@@ -124,6 +124,14 @@ class CostingSheet(Document):
 			)
 
 	def on_cancel(self):
+		# A submitted Quotation made from this sheet points back at it. That must
+		# not stop the sheet from being cancelled and amended, and the Quotation
+		# (with anything made from it) is left as it is. Sales revise it on their
+		# own when the customer must get new prices.
+		ignored = list(self.get("ignore_linked_doctypes") or [])
+		if "Quotation" not in ignored:
+			ignored.append("Quotation")
+		self.ignore_linked_doctypes = tuple(ignored)
 		self.db_set("status", "Cancelled")
 
 	# ------------------------------------------------------------ defaults
