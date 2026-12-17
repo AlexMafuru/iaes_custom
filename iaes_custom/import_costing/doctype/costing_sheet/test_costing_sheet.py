@@ -409,6 +409,20 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(q2.costing_sheet, new.name)
 		self.assertEqual(find_quotation(new), (q2.name, 0))
 
+	def test_sheet_can_be_cancelled_while_quotation_is_submitted(self):
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import find_quotation
+
+		cs, qn = self._quoted_fcc()
+		frappe.get_doc("Quotation", qn).submit()
+		# cancelling the sheet must not be blocked by, nor touch, the submitted Quotation
+		new = self._amend(cs, 4)
+		self.assertEqual(frappe.db.get_value("Costing Sheet", cs.name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Quotation", qn, "docstatus"), 1)
+		self.assertEqual(new.quotation, qn)
+		new.submit()
+		self.assertEqual(frappe.db.get_value("Quotation", qn, "docstatus"), 1)
+		self.assertEqual(find_quotation(new), (qn, 1))
+
 	def test_get_supplier_quotations(self):
 		item = "_Test Costing Part 1085176"
 		if not frappe.db.exists("Item", item):

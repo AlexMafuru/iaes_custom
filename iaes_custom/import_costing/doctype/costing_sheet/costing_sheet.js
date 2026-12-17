@@ -6,6 +6,9 @@ console.log("[IAES] Costing Sheet script loaded, build " + IAES_COSTING_BUILD);
 
 frappe.ui.form.on("Costing Sheet", {
 	setup(frm) {
+		// Cancelling a sheet must never offer to cancel its customer Quotation
+		// (or a Sales Order made from it) through Frappe's "Cancel All" box.
+		frm.ignore_doctypes_on_cancel_all = ["Quotation"];
 		frm.set_query("award_override", "imported_items", (doc) => ({
 			filters: { name: ["in", (doc.shipments || []).map((s) => s.supplier)] },
 		}));
