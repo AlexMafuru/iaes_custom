@@ -14,7 +14,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, date_diff, escape_html, flt, getdate, nowdate
+from frappe.utils import add_days, cint, date_diff, escape_html, flt, getdate, nowdate
 
 from iaes_custom.import_costing import engine
 from iaes_custom.import_costing.quotation import copy_opportunity_details
@@ -672,14 +672,30 @@ class CostingSheet(Document):
 					)
 				)
 			elif max_age and date_diff(self.costing_date or nowdate(), r.rate_date) > max_age:
+				on = getdate(self.costing_date or nowdate())
+				message = _(
+					"{0} exchange rate dated {1} is more than {2} days before the Costing Date {3}. "
+					"Only Currency Exchange records dated on or before the Costing Date are used: "
+					"add a {0} rate dated between {4} and {3}, or move the Costing Date (Details tab) "
+					"and add a {0} rate for it, then Recalculate"
+				).format(
+					cur,
+					frappe.format(getdate(r.rate_date), "Date"),
+					max_age,
+					frappe.format(on, "Date"),
+					frappe.format(add_days(on, -max_age), "Date"),
+				)
+				future = future_currency_exchange_dates(cur, self.company_currency(), on)
+				if future:
+					message += _(". Note: {0} Currency Exchange records are dated after the Costing Date ({1}) - check the year").format(
+						cur, ", ".join(frappe.format(d, "Date") for d in future)
+					)
 				checks.append(
 					dict(
 						level=engine.ERROR,
 						table="settings",
 						idx=None,
-						message=_(
-							"{0} exchange rate dated {1} is older than {2} days - enter a newer Currency Exchange or update Costing Settings"
-						).format(cur, frappe.format(getdate(r.rate_date), "Date"), max_age),
+						message=message,
 					)
 				)
 		for o in self.local_offers:
@@ -1070,6 +1086,18 @@ def latest_currency_exchange(from_currency, to_currency, on_date):
 		limit=1,
 	)
 	return rows[0] if rows and flt(rows[0].exchange_rate) else None
+
+
+def future_currency_exchange_dates(from_currency, to_currency, on_date, limit=4):
+	"""Dates of Currency Exchange records for this pair dated after on_date (oldest first).
+	Such records are never used for the sheet; a wrong year is the usual cause."""
+	return frappe.get_all(
+		"Currency Exchange",
+		filters={"from_currency": from_currency, "to_currency": to_currency, "date": (">", on_date)},
+		pluck="date",
+		order_by="date asc",
+		limit=limit,
+	)
 
 
 def linked_rfqs(opportunity):
