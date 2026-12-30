@@ -1933,8 +1933,7 @@ def find_quotation(cs):
 
 	Starts from the Quotation linked on the sheet (an amended sheet carries its
 	predecessor's link) or a Quotation pointing at any sheet in the amendment
-	chain, then follows the Quotation's own amendments (QTN-1 -> QTN-1-1), because
-	an amended Quotation does not carry the Costing Sheet link."""
+	chain, then follows the Quotation's own amendments (QTN-1 -> QTN-1-1)."""
 	start = cs.quotation if cs.quotation and frappe.db.exists("Quotation", cs.quotation) else None
 	if not start and not cs.is_new():
 		found = frappe.get_all(
@@ -2199,3 +2198,25 @@ def update_quotation(source_name, mode=None, currency=None):
 	_check_quotable(cs)
 	_apply_currency(cs, currency)
 	return refresh_quotation(cs, mode)
+
+
+@frappe.whitelist()
+def current_sheet(costing_sheet):
+	"""The sheet a Draft Quotation should point at instead of ``costing_sheet``.
+
+	Amend on the Quotation form copies the Costing Sheet link, and Frappe refuses to
+	save a link to a cancelled document. Follows the sheet's amendments
+	(CST-1 -> CST-1-1) to the newest one that is not cancelled. Returns its name and
+	docstatus; name is None when there is none, so the link has to be cleared."""
+	frappe.has_permission("Quotation", "write", throw=True)
+	name, seen, live = costing_sheet, set(), None
+	while name and name not in seen:
+		seen.add(name)
+		state = frappe.db.get_value("Costing Sheet", name, "docstatus")
+		if state is not None and cint(state) != 2:
+			live = {"name": name, "docstatus": cint(state)}
+		nxt = frappe.get_all(
+			"Costing Sheet", filters={"amended_from": name}, order_by="creation desc", pluck="name", limit=1
+		)
+		name = nxt[0] if nxt else None
+	return live or {"name": None, "docstatus": None}

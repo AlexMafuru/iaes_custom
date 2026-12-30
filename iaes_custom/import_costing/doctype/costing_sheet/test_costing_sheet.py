@@ -423,6 +423,33 @@ class TestCostingSheet(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Quotation", qn, "docstatus"), 1)
 		self.assertEqual(find_quotation(new), (qn, 1))
 
+	def test_amended_quotation_moves_to_the_live_sheet(self):
+		from iaes_custom.import_costing.doctype.costing_sheet.costing_sheet import current_sheet
+
+		cs, qn = self._quoted_fcc()
+		self.assertEqual(current_sheet(cs.name), {"name": cs.name, "docstatus": 1})
+		q = frappe.get_doc("Quotation", qn)
+		q.submit()
+		cs.reload()
+		cs.cancel()
+		self.assertIsNone(current_sheet(cs.name)["name"])
+		cs2 = frappe.copy_doc(cs)
+		cs2.amended_from = cs.name
+		cs2.docstatus = 0
+		cs2.insert()
+		self.assertEqual(current_sheet(cs.name), {"name": cs2.name, "docstatus": 0})
+		q.reload()
+		q.cancel()
+		# the form's Amend copies the link (frappe.copy_doc does not)
+		q2 = frappe.copy_doc(q)
+		q2.amended_from = q.name
+		q2.docstatus = 0
+		q2.costing_sheet = cs.name
+		self.assertRaises(frappe.CancelledLinkError, q2.insert)
+		q2.costing_sheet = current_sheet(cs.name)["name"]
+		q2.insert()
+		self.assertEqual(q2.costing_sheet, cs2.name)
+
 	def test_get_supplier_quotations(self):
 		item = "_Test Costing Part 1085176"
 		if not frappe.db.exists("Item", item):
