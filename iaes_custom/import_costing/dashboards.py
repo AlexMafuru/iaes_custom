@@ -23,8 +23,8 @@ def get_opportunity_dashboard_data(data=None):
 def get_quotation_dashboard_data(data=None):
 	# A Quotation and its Costing Sheet point at each other: the Quotation's
 	# custom field "costing_sheet" (set by Make Quotation) and the sheet's field
-	# "quotation". Use the Quotation's own field first; when it is empty (an
-	# amended Quotation does not carry it) fall back to sheets whose
+	# "quotation". Use the Quotation's own field first; when it is empty
+	# (its sheet was cancelled and not amended) fall back to sheets whose
 	# "quotation" field names this Quotation.
 	data = data or {}
 	data.setdefault("fieldname", "prevdoc_docname")
